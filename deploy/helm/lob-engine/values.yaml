@@ -29,8 +29,10 @@ tls:
   inPod: false
   secretName: ""
   # With inPod, members' FIX connections must also present a certificate from a CA in `members.p12` (mutual TLS,
-  # AC-011; its password as LOB_FIX_TLS_TRUST_STORE_PASSWORD).
+  # AC-011; its password as LOB_FIX_TLS_TRUST_STORE_PASSWORD), whose one common name is the member's CompID
+  # (AC-013). Certificates that cannot name their member: set bindCertificateToCompId to false.
   mutualFix: false
+  bindCertificateToCompId: true
 
 service:
   restPort: 8080

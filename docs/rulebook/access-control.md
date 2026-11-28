@@ -77,6 +77,16 @@ covered.
 With `need-client-auth`, a session's connection must also present a certificate issued by a CA in the venue's trust
 store, or the handshake fails before any FIX message; the Logon password is still checked (AC-007).
 
+**AC-013: A member's certificate names its CompID.** With mutual TLS, a session logs on only if the certificate its
+connection presented has exactly one common name, and that name is the CompID it logs on as: a member's trusted
+certificate proves which member it is, not just that it is one, so one member cannot log on as another with its own
+certificate. Drop-copy sessions are bound the same way, to their own CompID. Every common name counts, those of a
+multi-valued name included. The certificate is checked before the password: a Logon from any other certificate is
+rejected with the same answer as a wrong password, whatever password it carried, counts as a failed Logon (AC-009),
+and is logged with the certificate's subject and serial. `lob.fix.tls.bind-certificate-to-comp-id=false` switches
+this off, for certificates that cannot name their member. A venue upgraded with mutual TLS already on must issue
+its members certificates named after their CompIDs first, or switch this off: their Logons are refused otherwise.
+
 ## Browsers
 
 **AC-008: No writes from another site.** A browser that has answered a Basic challenge resends the credentials
