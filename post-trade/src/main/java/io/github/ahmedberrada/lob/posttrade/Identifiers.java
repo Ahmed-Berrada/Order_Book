@@ -11,9 +11,16 @@ final class Identifiers {
     private Identifiers() {
     }
 
-    /** An LEI (ISO 17442): 18 letters or digits and two check digits, the whole a multiple of 97 plus 1. */
+    /**
+     * An LEI (ISO 17442): 18 letters or digits and two check digits from 02 to 98 (ISO 7064 MOD 97-10), the whole a
+     * multiple of 97 plus 1.
+     */
     static boolean isLei(String value) {
-        return value != null && value.matches("[0-9A-Z]{18}[0-9]{2}")
+        if (value == null || !value.matches("[0-9A-Z]{18}[0-9]{2}")) {
+            return false;
+        }
+        int check = Integer.parseInt(value.substring(18));
+        return check >= 2 && check <= 98
                 && new BigInteger(digits(value)).mod(BigInteger.valueOf(97)).intValue() == 1;
     }
 

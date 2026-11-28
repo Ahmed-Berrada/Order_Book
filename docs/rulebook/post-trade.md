@@ -73,20 +73,27 @@ form of RTS 22 (Delegated Regulation 2017/590). `lob-post-trade transactions` pr
 venue's reference data ([transaction reports](../compliance/transaction-reports.md)).
 
 **TR-001: One report per reported side.** Each side of a trade gives one report, identified by the trade and the
-side (`<trade>-B`, `<trade>-S`), for a member whose reference data does not mark it as an investment firm. An
+side in capital letters and digits only, as the field allows: the symbol, the trade's event sequence in 19 digits,
+then `B` or `S` (`PTX0000000000000000004S`); the trade alone is the venue's transaction ID. One report is written
+for a member whose reference data does not mark it as an investment firm. An
 investment firm reports its own transactions; the venue writes none for it.
 
 **TR-002: Identifiers checked, or no report.** The venue's LEI and MIC, the instrument's ISIN and currency, and the
 LEI of every member that traded come from the reference data and are checked against their standards (the LEI's and
-the ISIN's check digits, ISO 10383, ISO 4217). If one is missing or malformed, or a member that traded has none,
-nothing is written and the tool says which: a report is never sent with an identifier the regulator would reject.
+the ISIN's check digits, ISO 10383, ISO 4217). The reference data name the instrument they describe, which must be
+the journal's, and its symbol must be capital letters and digits only. If anything is missing or malformed, or a
+member that traded has no LEI, nothing is written and the tool says why: no report goes out with an identifier the
+regulator would reject.
 
 **TR-003: What the venue knows, and nothing else.** A report carries the executing member's LEI, the venue as
 submitting entity, the counterparty of the anonymous order book (the central counterparty's LEI if trades are
 cleared, otherwise the venue's MIC), the trade's date and time to the microsecond, its quantity, price and currency,
-the venue, the venue's trade ID and the instrument's ISIN. The fields only a member knows (its client, its decision
-makers, its trading capacity, the short-selling indicator and the like) are left out rather than guessed, and the
-tool lists them on every run: before a report is sent, the member's data must be added to it.
+the venue, the venue's trade ID and the instrument's ISIN. The member is its own buyer or seller: it is taken to
+deal for its own account, the usual case of a member that is not an investment firm. The fields only a member
+knows (its client, its decision makers, its trading capacity, the transmission of order indicator, the
+short-selling and securities financing indicators and the like) are left out rather than guessed, and the tool
+lists them on every run. Some are mandatory in ESMA's schema: what the tool writes is a draft, which becomes a
+report that can be sent once the member's data is added. With no trade to report, no document is written.
 
 **TR-004: Repeatable.** The same journals and reference data give byte-identical reports, in the order of the
 trades, and producing them never writes to a journal (PT-010).

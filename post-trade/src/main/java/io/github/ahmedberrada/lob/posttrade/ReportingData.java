@@ -19,14 +19,15 @@ import java.util.TreeMap;
  * venue.lei=…            the venue's LEI: the submitting entity
  * venue.mic=…            the venue's MIC (ISO 10383)
  * venue.ccp-lei=…        optional: the central counterparty's LEI, if trades are cleared
+ * instrument.symbol=…    the symbol of the instrument these data describe: its journal must be that instrument's
  * instrument.isin=…      the instrument's ISIN (ISO 6166)
  * instrument.currency=…  the currency of its prices (ISO 4217)
  * member.&lt;id&gt;.lei=…     each member's LEI
  * member.&lt;id&gt;.investment-firm=true|false   true: the member reports its own transactions (MiFIR art. 26(5))
  * </pre>
  */
-record ReportingData(String venueLei, String mic, Optional<String> ccpLei, String isin, String currency,
-        Map<Long, Member> members) {
+record ReportingData(String venueLei, String mic, Optional<String> ccpLei, String symbol, String isin,
+        String currency, Map<Long, Member> members) {
 
     /** A member's reference data. */
     record Member(String lei, boolean investmentFirm) {
@@ -36,6 +37,7 @@ record ReportingData(String venueLei, String mic, Optional<String> ccpLei, Strin
         require(Identifiers.isLei(venueLei), "venue.lei is not an LEI: " + venueLei);
         require(Identifiers.isMic(mic), "venue.mic is not a MIC: " + mic);
         require(ccpLei.isEmpty() || Identifiers.isLei(ccpLei.get()), "venue.ccp-lei is not an LEI: " + ccpLei);
+        require(symbol != null && !symbol.isBlank(), "instrument.symbol is missing");
         require(Identifiers.isIsin(isin), "instrument.isin is not an ISIN: " + isin);
         require(Identifiers.isCurrency(currency), "instrument.currency is not a currency: " + currency);
         members = Map.copyOf(members);
@@ -49,21 +51,26 @@ record ReportingData(String venueLei, String mic, Optional<String> ccpLei, Strin
             properties.load(in);
         }
         Map<Long, Member> members = new TreeMap<>();
+        String id = "(0|[1-9]\\d{0,17})";                    // no leading zeros: one spelling per member
         for (String key : properties.stringPropertyNames()) {
-            if (key.matches("member\\.\\d{1,18}\\.lei")) {
-                long id = Long.parseLong(key.substring("member.".length(), key.length() - ".lei".length()));
-                String firm = properties.getProperty("member." + id + ".investment-firm", "false").strip();
+            if (key.matches("member\\." + id + "\\.lei")) {
+                String prefix = key.substring(0, key.length() - ".lei".length());
+                String firm = properties.getProperty(prefix + ".investment-firm", "false").strip();
                 require(firm.equals("true") || firm.equals("false"),
-                        "member." + id + ".investment-firm must be true or false: " + firm);
-                members.put(id, new Member(properties.getProperty(key).strip(), Boolean.parseBoolean(firm)));
-            } else if (!key.matches("venue\\.(lei|mic|ccp-lei)|instrument\\.(isin|currency)"
-                    + "|member\\.\\d{1,18}\\.investment-firm")) {
+                        prefix + ".investment-firm must be true or false: " + firm);
+                members.put(Long.parseLong(prefix.substring("member.".length())),
+                        new Member(properties.getProperty(key).strip(), Boolean.parseBoolean(firm)));
+            } else if (key.matches("member\\." + id + "\\.investment-firm")) {
+                require(properties.getProperty(key.replace(".investment-firm", ".lei")) != null,
+                        key + " is given for a member with no LEI");
+            } else if (!key.matches("venue\\.(lei|mic|ccp-lei)|instrument\\.(symbol|isin|currency)")) {
                 throw new IllegalArgumentException("unknown reporting data: " + key);
             }
         }
         return new ReportingData(get(properties, "venue.lei"), get(properties, "venue.mic"),
                 Optional.ofNullable(properties.getProperty("venue.ccp-lei")).map(String::strip),
-                get(properties, "instrument.isin"), get(properties, "instrument.currency"), members);
+                get(properties, "instrument.symbol"), get(properties, "instrument.isin"),
+                get(properties, "instrument.currency"), members);
     }
 
     private static String get(Properties properties, String key) {
