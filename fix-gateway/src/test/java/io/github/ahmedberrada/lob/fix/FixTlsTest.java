@@ -88,12 +88,19 @@ class FixTlsTest {
         Path member2 = TestCertificates.keyStore(directory, "MEMBER2");
         Path trustMembers = TestCertificates.trustStore(directory, "trust-members", member1, member2);
         Path trustVenue = TestCertificates.trustStore(directory, "trust-venue", venueKey);
+        java.util.List<String> passwordsTried = new java.util.concurrent.CopyOnWriteArrayList<>();
+        LogonAuthenticator recording = (compId, password) -> {
+            passwordsTried.add(String.valueOf(password));
+            return password == null || !password.isEmpty();
+        };
         try (FixVenue venue = new FixVenue(directory, FixVenue.freePort(), SelfTradeMode.CANCEL_NEWEST,
-                LogonAuthenticator.ALLOW_ALL, tls(venueKey, trustMembers, true))) {
+                recording, tls(venueKey, trustMembers, true))) {
             FixTestClient impostor = new FixTestClient("MEMBER1", venue.port, directory.resolve("impostor"))
-                    .withTls(trustVenue, member2);                       // a trusted member, logging on as another
+                    .withTls(trustVenue, member2).withPassword("MEMBER1's password");  // a trusted member, as another
             try {
                 assertThat(impostor.tryLogon(3_000)).as("MEMBER2's certificate, as MEMBER1").isFalse();
+                assertThat(passwordsTried).as("its password never tried: a failed attempt is counted instead")
+                        .containsOnly("null");
             } finally {
                 impostor.close();
             }
@@ -118,16 +125,27 @@ class FixTlsTest {
         }
     }
 
-    @Test
-    void aCertificateNamesItsMemberByItsOneCommonName() throws Exception {
+    private java.security.cert.X509Certificate certificate(Path keyStore) throws Exception {
         java.security.KeyStore store = java.security.KeyStore.getInstance("PKCS12");
-        try (var in = java.nio.file.Files.newInputStream(TestCertificates.keyStore(directory, "MEMBER9"))) {
+        try (var in = java.nio.file.Files.newInputStream(keyStore)) {
             store.load(in, TestCertificates.PASSWORD.toCharArray());
         }
-        var certificate = (java.security.cert.X509Certificate) store.getCertificate(store.aliases().nextElement());
-        assertThat(PeerCertificates.commonNames(certificate)).containsExactly("MEMBER9");
-        assertThat(new PeerCertificates().names("127.0.0.1:1", "MEMBER9")).as("no such connection").isFalse();
-        assertThat(new PeerCertificates().names(null, "MEMBER9")).isFalse();
+        return (java.security.cert.X509Certificate) store.getCertificate(store.aliases().nextElement());
+    }
+
+    @Test
+    @Rulebook("AC-013")
+    void aCertificateNamesItsMemberByItsOneCommonName() throws Exception {
+        assertThat(PeerCertificates.commonNames(certificate(TestCertificates.keyStore(directory, "MEMBER9"))))
+                .containsExactly("MEMBER9");
+        assertThat(PeerCertificates.commonNames(certificate(TestCertificates.keyStore(directory, "TWO",
+                "CN=MEMBER2+CN=MEMBER1, O=X")))).as("a multi-valued name: both count")
+                .containsExactlyInAnyOrder("MEMBER1", "MEMBER2");
+        assertThat(PeerCertificates.commonNames(certificate(TestCertificates.keyStore(directory, "MIXED",
+                "C=US+CN=MEMBER3")))).containsExactly("MEMBER3");
+        assertThat(new PeerCertificates().refusal("127.0.0.1:1", "MEMBER9")).as("no such connection")
+                .startsWith("no TLS connection known");
+        assertThat(new PeerCertificates().refusal(null, "MEMBER9")).isNotNull();
     }
 
     @Test

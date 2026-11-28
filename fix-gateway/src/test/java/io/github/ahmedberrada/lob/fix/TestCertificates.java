@@ -16,9 +16,14 @@ public final class TestCertificates {
 
     /** A PKCS12 key store with a fresh EC key and a self-signed certificate valid for localhost and 127.0.0.1. */
     public static Path keyStore(Path directory, String name) throws IOException, InterruptedException {
+        return keyStore(directory, name, "CN=" + name);
+    }
+
+    /** Like {@link #keyStore(Path, String)}, its certificate's subject {@code subject}. */
+    public static Path keyStore(Path directory, String name, String subject) throws IOException, InterruptedException {
         Path store = directory.resolve(name + ".p12");
         keytool("-genkeypair", "-alias", name, "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "2",
-                "-dname", "CN=" + name, "-ext", "san=dns:localhost,ip:127.0.0.1", "-storetype", "PKCS12",
+                "-dname", subject, "-ext", "san=dns:localhost,ip:127.0.0.1", "-storetype", "PKCS12",
                 "-keystore", store.toString(), "-storepass", PASSWORD, "-keypass", PASSWORD);
         return store;
     }

@@ -6,7 +6,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import javax.naming.InvalidNameException;
+import javax.naming.NamingEnumeration;
+import javax.naming.NamingException;
+import javax.naming.directory.Attribute;
 import javax.naming.ldap.LdapName;
 import javax.naming.ldap.Rdn;
 import javax.net.ssl.SSLPeerUnverifiedException;
@@ -42,33 +44,56 @@ final class PeerCertificates extends IoFilterAdapter {
         next.sessionClosed(session);
     }
 
-    /** Whether the connection from this address presented a certificate whose one common name is the CompID. */
-    boolean names(String remoteAddress, String compId) {
+    /**
+     * Why the connection from this address may not log on as this CompID, or {@code null} if its certificate's one
+     * common name is the CompID. The reason names the certificate (its subject and serial, public data) for the log.
+     */
+    String refusal(String remoteAddress, String compId) {
         IoSession session = remoteAddress == null ? null : open.get(remoteAddress);
-        Object secured = session == null ? null : session.getAttribute(SslFilter.SSL_SECURED);
-        if (!(secured instanceof SSLSession ssl)) {
-            return false;
+        if (session == null) {
+            return "no TLS connection known from " + remoteAddress;
         }
+        if (!(session.getAttribute(SslFilter.SSL_SECURED) instanceof SSLSession ssl)) {
+            return "the connection from " + remoteAddress + " has no TLS session";
+        }
+        Certificate[] chain;
         try {
-            Certificate[] chain = ssl.getPeerCertificates();
-            return chain.length > 0 && chain[0] instanceof X509Certificate certificate
-                    && List.of(compId).equals(commonNames(certificate));
+            chain = ssl.getPeerCertificates();
         } catch (SSLPeerUnverifiedException e) {
-            return false;
+            return "the connection from " + remoteAddress + " presented no certificate";
         }
+        if (chain.length == 0 || !(chain[0] instanceof X509Certificate certificate)) {
+            return "the connection from " + remoteAddress + " presented no X.509 certificate";
+        }
+        if (List.of(compId).equals(commonNames(certificate))) {
+            return null;
+        }
+        return "the certificate from " + remoteAddress + " (subject " + certificate.getSubjectX500Principal().getName()
+                + ", serial " + certificate.getSerialNumber().toString(16) + ") does not name " + compId;
     }
 
-    /** The common names in a certificate's subject: a subject with two names none, or one, is ambiguous. */
+    /**
+     * Every common name in a certificate's subject, those of multi-valued RDNs included; a value that is not text
+     * counts as one that names nothing, so that a subject with two names, or one unreadable, never passes as one.
+     */
     static List<String> commonNames(X509Certificate certificate) {
         List<String> names = new ArrayList<>();
         try {
             LdapName subject = new LdapName(certificate.getSubjectX500Principal().getName(X500Principal.RFC2253));
             for (Rdn rdn : subject.getRdns()) {
-                if ("CN".equalsIgnoreCase(rdn.getType())) {
-                    names.add(rdn.getValue().toString());
+                NamingEnumeration<? extends Attribute> attributes = rdn.toAttributes().getAll();
+                while (attributes.hasMore()) {
+                    Attribute attribute = attributes.next();
+                    if ("CN".equalsIgnoreCase(attribute.getID())) {
+                        NamingEnumeration<?> values = attribute.getAll();
+                        while (values.hasMore()) {
+                            Object value = values.next();
+                            names.add(value instanceof String text ? text : "");
+                        }
+                    }
                 }
             }
-        } catch (InvalidNameException e) {
+        } catch (NamingException e) {
             return List.of();
         }
         return names;
