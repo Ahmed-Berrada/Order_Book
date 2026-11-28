@@ -18,9 +18,11 @@ import java.util.Optional;
  * <pre>
  * lob-post-trade trades|statement &lt;instrument-directory&gt; --tick-size &lt;value&gt;
  *     --fees maker=&lt;bps&gt;,taker=&lt;bps&gt;,auction=&lt;bps&gt; [--currency-scale &lt;digits&gt;]
+ * lob-post-trade transactions &lt;instrument-directory&gt; --tick-size &lt;value&gt; --reporting &lt;file&gt;
  * </pre>
  *
- * Prints CSV on standard output, only once every record has been computed and the trades balance (PT-008).
+ * Prints CSV, or with {@code transactions} the RTS 22 reports as XML (TR-001 to TR-004), on standard output, only
+ * once every record has been computed and the trades balance (PT-008).
  * Exit codes: 0 success, 1 unreadable or unbalanced journal, 2 usage error.
  */
 public final class PostTradeTool {
@@ -42,7 +44,8 @@ public final class PostTradeTool {
             DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withZone(ZoneOffset.UTC);
 
     private static final String USAGE_TEXT = "usage: lob-post-trade trades|statement <instrument-directory> "
-            + "--tick-size <value> --fees maker=<bps>,taker=<bps>,auction=<bps> [--currency-scale <digits>]";
+            + "--tick-size <value> --fees maker=<bps>,taker=<bps>,auction=<bps> [--currency-scale <digits>]\n"
+            + "       lob-post-trade transactions <instrument-directory> --tick-size <value> --reporting <file>";
 
     private PostTradeTool() {
     }
@@ -51,7 +54,7 @@ public final class PostTradeTool {
         System.exit(run(args, System.out, System.err));
     }
 
-    private record Arguments(boolean statement, Path directory, BigDecimal tickSize, FeeSchedule fees) {
+    private record Arguments(String mode, Path directory, BigDecimal tickSize, FeeSchedule fees, Path reporting) {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
@@ -63,15 +66,57 @@ public final class PostTradeTool {
             err.println(USAGE_TEXT);
             return USAGE;
         }
+        ReportingData reporting = null;
+        if (arguments.reporting() != null) {
+            try {
+                reporting = ReportingData.load(arguments.reporting());
+            } catch (IOException | IllegalArgumentException e) {
+                err.println("error: reporting data: " + e.getMessage() + " (TR-002)");
+                return FAILED;
+            }
+        }
         List<TradeRecord> records;
+        String symbol;
         try (EventJournal journal = EventJournal.open(arguments.directory())) {
-            String symbol = journal.instrument() == null ? "" : journal.instrument().symbol();
+            symbol = journal.instrument() == null ? "" : journal.instrument().symbol();
             records = new TradeRecords(symbol, arguments.tickSize(), arguments.fees()).read(journal);
         } catch (IOException e) {
             err.println("error: " + e.getMessage());
             return FAILED;
         }
-        return write(records, arguments.statement(), arguments.fees(), out, err);
+        if (arguments.mode().equals("transactions")) {
+            if (!reporting.symbol().equals(symbol)) {
+                err.println("error: the reporting data describe " + reporting.symbol() + ", the journal is "
+                        + symbol + "'s (TR-002)");
+                return FAILED;
+            }
+            return report(records, reporting, out, err);
+        }
+        return write(records, arguments.mode().equals("statement"), arguments.fees(), out, err);
+    }
+
+    /** Prints the transaction reports, or nothing if the trades do not balance or a member has no LEI. */
+    static int report(List<TradeRecord> records, ReportingData reporting, PrintStream out, PrintStream err) {
+        Optional<String> imbalance = Balance.check(records);
+        if (imbalance.isPresent()) {
+            err.println("error: the trades do not balance on " + imbalance.get() + " (PT-008)");
+            return FAILED;
+        }
+        String document;
+        try {
+            document = TransactionReports.document(records, reporting);
+        } catch (IllegalArgumentException e) {
+            err.println("error: " + e.getMessage());
+            return FAILED;
+        }
+        if (document.isEmpty()) {
+            err.println("note: no trade to report: every member that traded reports for itself, or none traded");
+            return OK;
+        }
+        out.print(document);
+        err.println("note: the venue does not hold, and these reports leave out (TR-003): "
+                + String.join("; ", TransactionReports.NOT_HELD));
+        return OK;
     }
 
     /** Prints the file, or nothing if the records do not balance (PT-008). */
@@ -108,7 +153,8 @@ public final class PostTradeTool {
         List<String> positional = new ArrayList<>();
         String tickSize = null;
         String fees = null;
-        String scale = "2";
+        String scale = null;
+        String reporting = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if (!arg.startsWith("--")) {
@@ -123,27 +169,43 @@ public final class PostTradeTool {
                 case "--tick-size" -> tickSize = value;
                 case "--fees" -> fees = value;
                 case "--currency-scale" -> scale = value;
+                case "--reporting" -> reporting = value;
                 default -> throw new IllegalArgumentException("unknown option " + arg);
             }
         }
-        if (positional.size() != 2 || !List.of("trades", "statement").contains(positional.get(0))) {
-            throw new IllegalArgumentException("expected trades or statement, then one instrument directory");
+        if (positional.size() != 2 || !List.of("trades", "statement", "transactions").contains(positional.get(0))) {
+            throw new IllegalArgumentException("expected trades, statement or transactions, then one instrument "
+                    + "directory");
         }
-        if (tickSize == null || fees == null) {
+        boolean transactions = positional.get(0).equals("transactions");
+        if (transactions != (reporting != null)) {
+            throw new IllegalArgumentException(transactions ? "transactions needs --reporting"
+                    : "--reporting is for transactions only");
+        }
+        if (transactions && (fees != null || scale != null)) {
+            throw new IllegalArgumentException("--fees and --currency-scale are not for transactions");
+        }
+        if (transactions && tickSize == null) {
+            throw new IllegalArgumentException("transactions needs --tick-size");
+        }
+        if (!transactions && (tickSize == null || fees == null)) {
             throw new IllegalArgumentException("--tick-size and --fees are required");
+        }
+        if (transactions && fees == null) {
+            fees = "maker=0,taker=0,auction=0";                     // fees are not reported
         }
         BigDecimal tick;
         int digits;
         try {
             tick = new BigDecimal(tickSize);
-            digits = Integer.parseInt(scale);
+            digits = Integer.parseInt(scale == null ? "2" : scale);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("not a number: " + e.getMessage(), e);
         }
         if (tick.signum() <= 0) {
             throw new IllegalArgumentException("tick size must be positive: " + tickSize);
         }
-        return new Arguments(positional.get(0).equals("statement"), Path.of(positional.get(1)), tick,
-                FeeSchedule.parse(fees, digits));
+        return new Arguments(positional.get(0), Path.of(positional.get(1)), tick, FeeSchedule.parse(fees, digits),
+                reporting == null ? null : Path.of(reporting));
     }
 }

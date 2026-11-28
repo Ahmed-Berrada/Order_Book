@@ -6,7 +6,7 @@ of every module's tests. Do not edit by hand: change a rule or a test, then run 
 
 Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 
-**148 rules, 148 in force, 0 draft.**
+**152 rules, 152 in force, 0 draft.**
 
 | Rule | Title | Chapter | Status | Verified by |
 |---|---|---|---|---|
@@ -152,6 +152,10 @@ Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 | `TP-006` | Replace in a call phase | [trading-phases](../rulebook/trading-phases.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, TradingPhasesTest#aReplaceInACallPhaseKeepsOrLosesPriorityAndNeverMatches |
 | `TP-007` | Stop orders | [trading-phases](../rulebook/trading-phases.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, TradingPhasesTest#stopsStayParkedWhileTheVenueIsNotContinuous, TradingPhasesTest#stopsTriggeredByTheUncrossAreReleasedWhenTradingContinues, VenueControlsTest#stopsAreNotReleasedByTheTradesOfACommandThatInterruptsTrading |
 | `TP-008` | Icebergs | [trading-phases](../rulebook/trading-phases.md) | in force | BookImageTest#imageAndSubscribersMatchTheEngineAfterEveryCommand, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, TradingPhasesTest#anIcebergIsShownInFullDuringACallPhase |
+| `TR-001` | One report per reported side | [post-trade](../rulebook/post-trade.md) | in force | TransactionReportsTest#eachSideOfAMemberThatIsNotAnInvestmentFirmIsReportedWithWhatTheVenueKnows, TransactionReportsTest#withEveryTraderAnInvestmentFirmThereIsNoDocument |
+| `TR-002` | Identifiers checked, or no report | [post-trade](../rulebook/post-trade.md) | in force | TransactionReportsTest#aMissingOrMalformedIdentifierRefusesTheWholeReport, TransactionReportsTest#aSymbolATransactionReferenceCannotCarryIsRefused, TransactionReportsTest#identifiersAreCheckedByTheirStandardsCheckDigits |
+| `TR-003` | What the venue knows, and nothing else | [post-trade](../rulebook/post-trade.md) | in force | TransactionReportsTest#aClearedTradesCounterpartyIsTheCentralCounterparty, TransactionReportsTest#eachSideOfAMemberThatIsNotAnInvestmentFirmIsReportedWithWhatTheVenueKnows |
+| `TR-004` | Repeatable | [post-trade](../rulebook/post-trade.md) | in force | TransactionReportsTest#theSameJournalsGiveTheSameReports |
 | `VI-001` | Reference price | [volatility-interruptions](../rulebook/volatility-interruptions.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, VenueControlsTest#theFirstTradeSetsTheReferencePriceAndOnlyAuctionsMoveIt |
 | `VI-002` | The breach | [volatility-interruptions](../rulebook/volatility-interruptions.md) | in force | InstrumentConfigTest#convertsTheTickRegimeAndTheVolatilityBandToTicks, InstrumentTest#theVolatilityBandIsBoundedAndItsArithmeticMustFit, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, VenueControlsApiTest#aTradeOutsideTheBandInterruptsTrading and 3 more |
 | `VI-003` | Interruption | [volatility-interruptions](../rulebook/volatility-interruptions.md) | in force | BookImageTest#imageAndSubscribersMatchTheEngineAfterEveryCommand, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, VenueControlsApiTest#aTradeOutsideTheBandInterruptsTrading, VenueControlsTest#aLimitOrderThatWouldTradeOutsideTheBandRestsAndTheInstrumentMovesToCall and 3 more |
