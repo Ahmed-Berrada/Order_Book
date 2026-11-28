@@ -40,6 +40,7 @@ spec:
             {{- if .Values.tls.mutualFix }}
             - {name: LOB_FIX_TLS_NEED_CLIENT_AUTH, value: "true"}
             - {name: LOB_FIX_TLS_TRUST_STORE, value: /tls/members.p12}
+            - {name: LOB_FIX_TLS_BIND_CERTIFICATE_TO_COMP_ID, value: {{ .Values.tls.bindCertificateToCompId | quote }}}
             {{- end }}
             {{- else }}
             - {name: LOB_SECURITY_TLS_TERMINATED_IN_FRONT, value: "true"}
