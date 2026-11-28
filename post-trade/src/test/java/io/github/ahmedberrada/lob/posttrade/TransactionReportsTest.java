@@ -51,8 +51,8 @@ class TransactionReportsTest {
     }
 
     private Path reporting(String... lines) throws IOException {
-        List<String> all = new ArrayList<>(List.of("venue.lei=" + VENUE, "venue.mic=XLOB", "instrument.isin=" + APPLE,
-                "instrument.currency=USD", "member.1.lei=" + MEMBER1, "member.2.lei=" + MEMBER2,
+        List<String> all = new ArrayList<>(List.of("venue.lei=" + VENUE, "venue.mic=XLOB", "instrument.symbol=PTX",
+                "instrument.isin=" + APPLE, "instrument.currency=USD", "member.1.lei=" + MEMBER1, "member.2.lei=" + MEMBER2,
                 "member.2.investment-firm=true", "member.3.lei=" + MEMBER2));
         all.addAll(List.of(lines));
         return Files.write(directory.resolve("reporting-" + all.hashCode() + ".properties"), all);
@@ -97,7 +97,7 @@ class TransactionReportsTest {
                 .isEqualTo(3);
 
         Element sale = (Element) reports.item(0);
-        assertThat(text(sale, "TxId")).isEqualTo("PTX-4-S");
+        assertThat(text(sale, "TxId")).isEqualTo("PTX0000000000000000004S");
         assertThat(text(sale, "ExctgPty")).isEqualTo(MEMBER1);
         assertThat(text(sale, "SubmitgPty")).isEqualTo(VENUE);
         assertThat(text(sale, "Sellr/LEI")).isEqualTo(MEMBER1);
@@ -108,14 +108,14 @@ class TransactionReportsTest {
         assertThat(((Element) sale.getElementsByTagNameNS(TransactionReports.NAMESPACE, "Amt").item(0))
                 .getAttribute("Ccy")).isEqualTo("USD");
         assertThat(text(sale, "TradVn")).isEqualTo("XLOB");
-        assertThat(text(sale, "TradPlcMtchgId")).isEqualTo("PTX-4");
+        assertThat(text(sale, "TradPlcMtchgId")).isEqualTo("PTX0000000000000000004");
         assertThat(text(sale, "FinInstrm/Id")).isEqualTo(APPLE);
         assertThat(sale.getElementsByTagNameNS(TransactionReports.NAMESPACE, "TradgCpcty").getLength())
                 .as("not held by the venue: left out, not guessed").isZero();
         assertThat(err).contains("trading capacity");
 
         Element purchase = (Element) reports.item(1);
-        assertThat(text(purchase, "TxId")).endsWith("-B");
+        assertThat(text(purchase, "TxId")).isEqualTo("PTX0000000000000000009B");
         assertThat(text(purchase, "Buyr/LEI")).isEqualTo(MEMBER2);       // member 3's LEI in this data
         assertThat(text(purchase, "Qty/Unit")).isEqualTo("50");
     }
@@ -151,8 +151,8 @@ class TransactionReportsTest {
         assertThat(report(reporting("member.1.investment-firm=maybe"))).isEqualTo(1);
 
         Path noMember3 = Files.write(directory.resolve("partial.properties"), List.of("venue.lei=" + VENUE,
-                "venue.mic=XLOB", "instrument.isin=" + APPLE, "instrument.currency=USD", "member.1.lei=" + MEMBER1,
-                "member.2.lei=" + MEMBER2));
+                "venue.mic=XLOB", "instrument.symbol=PTX", "instrument.isin=" + APPLE, "instrument.currency=USD",
+                "member.1.lei=" + MEMBER1, "member.2.lei=" + MEMBER2));
         assertThat(report(noMember3)).isEqualTo(1);
         assertThat(out).isEmpty();
         assertThat(err).contains("member 3 traded but has no LEI");
@@ -162,6 +162,41 @@ class TransactionReportsTest {
         assertThat(report(directory.resolve("absent.properties"))).isEqualTo(1);
         assertThat(run("transactions", directory.toString(), "--tick-size", "0.01")).as("no reporting data")
                 .isEqualTo(2);
+
+        assertThat(report(reporting("instrument.symbol=AAPL"))).as("another instrument's data").isEqualTo(1);
+        assertThat(err).contains("describe AAPL, the journal is PTX's");
+        assertThat(report(reporting("member.05.lei=" + MEMBER1))).as("a leading zero").isEqualTo(1);
+        assertThat(err).contains("unknown reporting data: member.05.lei");
+        assertThat(report(reporting("member.8.investment-firm=true"))).as("a flag with no LEI").isEqualTo(1);
+        assertThat(err).contains("member.8.investment-firm is given for a member with no LEI");
+    }
+
+    @Test
+    void theModesTakeOnlyTheirOwnOptions() throws Exception {
+        Path data = reporting();
+        assertThat(run("trades", directory.toString(), "--tick-size", "0.01", "--fees", "maker=0,taker=0,auction=0",
+                "--reporting", data.toString())).as("never the reports in place of the trade file").isEqualTo(2);
+        assertThat(err).contains("--reporting is for transactions only");
+        assertThat(run("transactions", directory.toString(), "--tick-size", "0.01", "--reporting", data.toString(),
+                "--fees", "maker=0,taker=0,auction=0")).isEqualTo(2);
+        assertThat(run("transactions", directory.toString(), "--reporting", data.toString())).isEqualTo(2);
+    }
+
+    @Test
+    @Rulebook("TR-001")
+    void withEveryTraderAnInvestmentFirmThereIsNoDocument() throws Exception {
+        assertThat(report(reporting("member.1.investment-firm=true", "member.3.investment-firm=true"))).isZero();
+        assertThat(out).isEmpty();
+        assertThat(err).contains("no trade to report");
+    }
+
+    @Test
+    @Rulebook("TR-002")
+    void aSymbolATransactionReferenceCannotCarryIsRefused() {
+        TradeRecord record = new TradeRecord("BRK.B-7", java.time.LocalDate.EPOCH, 0, "BRK.B", 1, 1, Side.BUY,
+                Liquidity.TAKER, 1, java.math.BigDecimal.ONE, 1, java.math.BigDecimal.ONE, java.math.BigDecimal.ZERO);
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                .isThrownBy(() -> TransactionReports.tradeCode(record)).withMessageContaining("BRK.B");
     }
 
     @Test
@@ -169,6 +204,7 @@ class TransactionReportsTest {
     void identifiersAreCheckedByTheirStandardsCheckDigits() {
         assertThat(Identifiers.isLei(VENUE)).isTrue();
         assertThat(Identifiers.isLei("5299000VENUE0000LB99")).isFalse();
+        assertThat(Identifiers.isLei("5299000VENUE0000LB01")).as("check digits run from 02 to 98").isFalse();
         assertThat(Identifiers.isLei("short")).isFalse();
         assertThat(Identifiers.isLei(null)).isFalse();
         assertThat(Identifiers.isIsin(APPLE)).isTrue();

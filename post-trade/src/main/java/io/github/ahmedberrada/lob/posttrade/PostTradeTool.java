@@ -76,14 +76,20 @@ public final class PostTradeTool {
             }
         }
         List<TradeRecord> records;
+        String symbol;
         try (EventJournal journal = EventJournal.open(arguments.directory())) {
-            String symbol = journal.instrument() == null ? "" : journal.instrument().symbol();
+            symbol = journal.instrument() == null ? "" : journal.instrument().symbol();
             records = new TradeRecords(symbol, arguments.tickSize(), arguments.fees()).read(journal);
         } catch (IOException e) {
             err.println("error: " + e.getMessage());
             return FAILED;
         }
-        if (reporting != null) {
+        if (arguments.mode().equals("transactions")) {
+            if (!reporting.symbol().equals(symbol)) {
+                err.println("error: the reporting data describe " + reporting.symbol() + ", the journal is "
+                        + symbol + "'s (TR-002)");
+                return FAILED;
+            }
             return report(records, reporting, out, err);
         }
         return write(records, arguments.mode().equals("statement"), arguments.fees(), out, err);
@@ -102,6 +108,10 @@ public final class PostTradeTool {
         } catch (IllegalArgumentException e) {
             err.println("error: " + e.getMessage());
             return FAILED;
+        }
+        if (document.isEmpty()) {
+            err.println("note: no trade to report: every member that traded reports for itself, or none traded");
+            return OK;
         }
         out.print(document);
         err.println("note: the venue does not hold, and these reports leave out (TR-003): "
@@ -143,7 +153,7 @@ public final class PostTradeTool {
         List<String> positional = new ArrayList<>();
         String tickSize = null;
         String fees = null;
-        String scale = "2";
+        String scale = null;
         String reporting = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -168,8 +178,15 @@ public final class PostTradeTool {
                     + "directory");
         }
         boolean transactions = positional.get(0).equals("transactions");
-        if (transactions && (tickSize == null || reporting == null)) {
-            throw new IllegalArgumentException("transactions needs --tick-size and --reporting");
+        if (transactions != (reporting != null)) {
+            throw new IllegalArgumentException(transactions ? "transactions needs --reporting"
+                    : "--reporting is for transactions only");
+        }
+        if (transactions && (fees != null || scale != null)) {
+            throw new IllegalArgumentException("--fees and --currency-scale are not for transactions");
+        }
+        if (transactions && tickSize == null) {
+            throw new IllegalArgumentException("transactions needs --tick-size");
         }
         if (!transactions && (tickSize == null || fees == null)) {
             throw new IllegalArgumentException("--tick-size and --fees are required");
@@ -181,7 +198,7 @@ public final class PostTradeTool {
         int digits;
         try {
             tick = new BigDecimal(tickSize);
-            digits = Integer.parseInt(scale);
+            digits = Integer.parseInt(scale == null ? "2" : scale);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("not a number: " + e.getMessage(), e);
         }
