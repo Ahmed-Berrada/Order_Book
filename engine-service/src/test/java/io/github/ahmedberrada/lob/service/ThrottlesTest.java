@@ -186,6 +186,44 @@ class ThrottlesTest {
     }
 
     @Test
+    @Rulebook("OE-010")
+    void aMemberWithLimitsOfItsOwnIsThrottledByThemAndTheOthersByTheVenues() {
+        Throttles throttles = new Throttles(new IngressLimits(1, 2, 1), java.util.Map.of(
+                8L, new IngressLimits(3, 0, 0),                  // a market maker: three a second
+                9L, new IngressLimits(1, 0, 0)), micros::get);  // no order-to-trade limit
+        Command order = new LimitOrder(Side.BUY, 100, 1);
+        assertThat(throttles.check("AAPL", order, 7)).isNull();
+        assertThat(throttles.check("AAPL", order, 7).reason()).as("the venue's rate").isEqualTo(Reason.THROTTLED);
+        for (int i = 0; i < 3; i++) {
+            assertThat(throttles.check("AAPL", order, 8)).as("its own rate").isNull();
+        }
+        assertThat(throttles.check("AAPL", order, 8).reason()).isEqualTo(Reason.THROTTLED);
+        for (int i = 0; i < 5; i++) {
+            micros.addAndGet(1_000_000);
+            assertThat(throttles.check("AAPL", order, 9)).as("no ratio for it").isNull();
+        }
+        assertThat(throttles.limitsOf(8)).isEqualTo(new IngressLimits(3, 0, 0));
+        assertThat(throttles.limitsOf(42)).isEqualTo(new IngressLimits(1, 2, 1));
+    }
+
+    @Test
+    @Rulebook("OE-010")
+    void tradesAreCountedWhenOnlyAMemberHasAnOrderToTradeLimit() throws IOException {
+        try (MatchingService service = MatchingService.start(directory, List.of(AAPL), new JournalOptions(FsyncPolicy.OS, 0), micros::get, 1_000,
+                CommandObserver.NONE, IngressLimits.NONE, java.util.Map.of(7L, new IngressLimits(0, 2, 1)))) {
+            buy(service, "AAPL", 7, 100).join();
+            buy(service, "AAPL", 7, 101).join();
+            assertThat(refusal(buy(service, "AAPL", 7, 102)).reason()).as("its own ratio: two messages a trade")
+                    .isEqualTo(Reason.ORDER_TO_TRADE_LIMIT);
+            service.submit("AAPL", new LimitOrder(Side.SELL, 100, 2), 8, null).join();   // two trades for member 7
+            assertThat(buy(service, "AAPL", 7, 99).join().events()).as("the trades counted").isNotEmpty();
+            for (int i = 0; i < 3; i++) {
+                assertThat(buy(service, "AAPL", 8, 90 + i).join().events()).as("the venue's: no limit").isNotEmpty();
+            }
+        }
+    }
+
+    @Test
     @Rulebook({"OE-008", "OE-009"})
     void aCommandTheInstrumentRefusesGivesBackWhatItCounted() {
         Throttles throttles = new Throttles(new IngressLimits(1, 1, 1), micros::get);
