@@ -25,6 +25,9 @@ class ObservabilityConfiguration {
                 String symbol = instrument.symbol();
                 Gauge.builder("lob.queue.depth", service, s -> s.queueDepth(symbol)).tag("symbol", symbol)
                         .description("Commands waiting for the instrument's thread").register(registry);
+                Gauge.builder("lob.reports.pending", service, s -> s.pendingReports(symbol)).tag("symbol", symbol)
+                        .description("Commands processed, waiting for their reports and acknowledgements")
+                        .register(registry);
                 Gauge.builder("lob.queue.capacity", service, s -> s.queueCapacity(symbol)).tag("symbol", symbol)
                         .description("Commands the queue holds before refusing with OVERLOADED").register(registry);
                 FunctionCounter.builder("lob.journal.flushes", service, s -> s.flushes(symbol)).tag("symbol", symbol)
