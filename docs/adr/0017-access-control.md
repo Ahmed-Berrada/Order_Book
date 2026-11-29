@@ -116,10 +116,26 @@ Spring Security stamps a password authentication with the time bcrypt checked it
 authentication carries that first time for up to ten minutes. Nothing in the venue reads it; a rule on the
 freshness of the password factor would have to set the cache to `0`.
 
-### 9. Not here
+### 9. Bearer tokens from an identity provider (added in phase 8g)
 
-Binding a client certificate to a CompID, revocation checking (OCSP, CRLs), secret rotation and an external
-identity provider.
+A venue run inside a firm already has an identity provider; its people and services should not need a second
+password in the venue's configuration. With `lob.security.oidc.*`, the REST API is also an OAuth2 resource server:
+it accepts a JWT the provider signed, after checking its signature against the provider's published keys, its
+issuer, its audience and its expiry, and turns its roles and member claims into the same authorities a configured
+user has (AC-014), so authorisation and member binding are one code path for both. Only asymmetric signatures are
+accepted: the venue holds no secret that could mint a token. The audience is required, or a token the provider
+issued for any other service would open the venue. The key set's address is configured, not discovered, and its
+keys are cached, refreshed ahead of expiry, fetched at most once in 30 seconds and kept through an outage, with a
+2-second limit on a fetch: an unauthenticated caller with tokens naming unknown keys, or a provider slow or down,
+cannot make the venue wait on the provider. The venue starts while its provider is down; tokens are then refused at
+once, and Basic users still work. Spring Security's own checks (token type, certificate-bound tokens) are kept
+beside the venue's. Tokens are not refreshed or
+revoked by the venue: their lifetime, set by the provider, is how long a stolen one is good for.
+
+### 10. Not here
+
+Revocation checking for certificates (OCSP, CRLs) and tokens (introspection), secret rotation, and an operator
+console that signs in through the provider. A client certificate is bound to its CompID since phase 8f (AC-013).
 
 ## Consequences
 

@@ -13,7 +13,7 @@ Terms used below:
 ## Authentication
 
 **AC-001: Authentication.** With security enabled (the default), every REST request must carry valid HTTP
-Basic credentials, and every FIX Logon must carry a `Password` (tag 554) that matches its CompID. A request
+Basic credentials, or a bearer token (AC-014), and every FIX Logon must carry a `Password` (tag 554) that matches its CompID. A request
 without or with wrong credentials is answered `401`, and a Logon is rejected. Nothing is processed for an
 unauthenticated caller.
 
@@ -21,9 +21,29 @@ unauthenticated caller.
 an algorithm prefix (`{bcrypt}…`). A secret without a prefix, which would be plain text, makes the venue refuse
 to start.
 
-**AC-003: Failing closed.** With security enabled, the venue refuses to start if no user is configured, or if a
-FIX session has no password. Disabling security is an explicit setting (`lob.security.enabled=false`), logged
+**AC-003: Failing closed.** With security enabled, the venue refuses to start if no user is configured and no
+token issuer either (AC-014), or if a FIX session has no password. Disabling security is an explicit setting (`lob.security.enabled=false`), logged
 as a warning at start-up.
+
+**AC-014: Bearer tokens from an OpenID Connect provider.** With `lob.security.oidc.issuer-uri` set, a REST request
+may instead carry `Authorization: Bearer <JWT>` issued by that provider, alongside or instead of Basic users. The
+venue accepts a token only if all of these hold, and answers `401` otherwise:
+
+- it is signed with RS256, PS256 or ES256 by a key in the provider's key set, from `lob.security.oidc.jwk-set-uri`
+  (required: the venue does not discover it); never unsigned, never with a shared secret; it is an access token
+  (`typ` JWT or none), and a token bound to a client certificate is refused, as the REST port does not ask for one;
+- its `iss` is exactly the issuer, its `aud` names the venue (`lob.security.oidc.audience`, required: without it
+  a token issued for another service would do), it has a subject and an expiry, and it has not expired
+  (`lob.security.oidc.clock-skew`, 60 s, allowed for the clocks);
+- its roles claim (`lob_roles` by default) lists only `READ`, `MEMBER` or `ADMIN`, in ASCII letters of either case,
+  and a `MEMBER` token names its member in the member claim (`lob_member`): the same roles and member binding as a
+  configured user (AC-004, AC-005).
+
+The venue fetches the key set at most once in 30 seconds, whatever key IDs tokens name, waits at most 2 seconds for
+it, and keeps the keys it has through an outage of the provider: a slow or absent provider makes tokens fail at once,
+and never holds the API or its Basic users. A token is never logged, not even when it is refused, and no claim's
+value is echoed in the answer; a refusal is audited like a failed login (AC-006). Lockouts (AC-009) do not apply: a
+token cannot be guessed.
 
 ## Authorisation
 
@@ -89,7 +109,9 @@ its members certificates named after their CompIDs first, or switch this off: th
 
 ## Browsers
 
-**AC-008: No writes from another site.** A browser that has answered a Basic challenge resends the credentials
+**AC-008: No writes from another site.** (A request with a bearer token is outside this rule: a browser never
+attaches one by itself, and a page on another site cannot set the header without the venue's CORS consent, which it
+never gives.) A browser that has answered a Basic challenge resends the credentials
 on its own, so a page on another site could make it enter or cancel orders for its user (cross-site request
 forgery). A request that changes something (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) is refused
 with `403` when the browser marks it as coming from elsewhere: a `Sec-Fetch-Site` other than `same-origin` or
