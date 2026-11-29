@@ -154,6 +154,17 @@ class BearerTokenApiTest {
     }
 
     @Test
+    @Rulebook("AC-015")
+    void onlyMembersOfTheVenueCanBeActedFor() {
+        assertThat(order(token(c -> c.claim("lob_member", 999)), null)).as("a token for no member of the venue")
+                .hasStatus(HttpStatus.UNAUTHORIZED);
+        String admin = token(c -> c.claim("lob_roles", List.of("ADMIN")).claim("lob_member", null));
+        assertThat(order(admin, "999")).as("an admin naming no member of the venue").hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(order(admin, "2")).hasStatus(HttpStatus.CREATED);
+        assertThat(order(admin, "0")).as("the operator, explicitly").hasStatus(HttpStatus.CREATED);
+    }
+
+    @Test
     void anAdminTokenAndABasicUserStillWork() {
         assertThat(mvc.get().uri("/api/v1/members/1").header(HttpHeaders.AUTHORIZATION,
                 "Bearer " + token(c -> c.claim("lob_roles", List.of("ADMIN")).claim("lob_member", null))))
