@@ -133,6 +133,16 @@ final class SymbolWorker implements AutoCloseable {
     }
 
     CompletableFuture<EventBatch> submit(Command command, long memberId, Object context) {
+        return submit(command, memberId, context, CreditLimits.Reservation.NONE);
+    }
+
+    /**
+     * Like {@link #submit(Command, long, Object)}, giving back what the command set aside against its member's credit
+     * limit (RK-008) as soon as the instrument has reported it, before the command is acknowledged: the member's next
+     * order, sent on the acknowledgement, finds it back.
+     */
+    CompletableFuture<EventBatch> submit(Command command, long memberId, Object context,
+            CreditLimits.Reservation reservation) {
         if (halted) {
             return CompletableFuture.failedFuture(new RequestRefusedException(Reason.HALTED, symbol));
         }
@@ -145,8 +155,9 @@ final class SymbolWorker implements AutoCloseable {
                 long started = System.nanoTime();
                 EventBatch batch = engine.process(command, memberId);
                 took[0] = System.nanoTime() - started;
-                if (credit != null) {           // before the future completes, so before its reservation goes
+                if (credit != null) {           // before the future completes, and before its reservation goes
                     credit.report(symbol, engine);
+                    credit.release(reservation);
                 }
                 if (engine.isStopped()) {       // a later write failed: this command counts, the next ones do not
                     halt(new UncheckedIOException("event journal, snapshot or journal seal write failed", engine.failure()));
