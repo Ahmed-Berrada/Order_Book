@@ -29,16 +29,21 @@ as a warning at start-up.
 may instead carry `Authorization: Bearer <JWT>` issued by that provider, alongside or instead of Basic users. The
 venue accepts a token only if all of these hold, and answers `401` otherwise:
 
-- it is signed with RS256, PS256 or ES256 by a key in the provider's key set (from `lob.security.oidc.jwk-set-uri`,
-  or from the issuer's discovery document at the first token); never unsigned, never with a shared secret;
+- it is signed with RS256, PS256 or ES256 by a key in the provider's key set, from `lob.security.oidc.jwk-set-uri`
+  (required: the venue does not discover it); never unsigned, never with a shared secret; it is an access token
+  (`typ` JWT or none), and a token bound to a client certificate is refused, as the REST port does not ask for one;
 - its `iss` is exactly the issuer, its `aud` names the venue (`lob.security.oidc.audience`, required: without it
   a token issued for another service would do), it has a subject and an expiry, and it has not expired
   (`lob.security.oidc.clock-skew`, 60 s, allowed for the clocks);
-- its roles claim (`lob_roles` by default) lists only `READ`, `MEMBER` or `ADMIN`, and a `MEMBER` token names its
-  member in the member claim (`lob_member`): the same roles and member binding as a configured user (AC-004,
-  AC-005).
+- its roles claim (`lob_roles` by default) lists only `READ`, `MEMBER` or `ADMIN`, in ASCII letters of either case,
+  and a `MEMBER` token names its member in the member claim (`lob_member`): the same roles and member binding as a
+  configured user (AC-004, AC-005).
 
-A token is never logged, not even when it is refused. Lockouts (AC-009) do not apply: a token cannot be guessed.
+The venue fetches the key set at most once in 30 seconds, whatever key IDs tokens name, waits at most 2 seconds for
+it, and keeps the keys it has through an outage of the provider: a slow or absent provider makes tokens fail at once,
+and never holds the API or its Basic users. A token is never logged, not even when it is refused, and no claim's
+value is echoed in the answer; a refusal is audited like a failed login (AC-006). Lockouts (AC-009) do not apply: a
+token cannot be guessed.
 
 ## Authorisation
 
@@ -104,7 +109,9 @@ its members certificates named after their CompIDs first, or switch this off: th
 
 ## Browsers
 
-**AC-008: No writes from another site.** A browser that has answered a Basic challenge resends the credentials
+**AC-008: No writes from another site.** (A request with a bearer token is outside this rule: a browser never
+attaches one by itself, and a page on another site cannot set the header without the venue's CORS consent, which it
+never gives.) A browser that has answered a Basic challenge resends the credentials
 on its own, so a page on another site could make it enter or cancel orders for its user (cross-site request
 forgery). A request that changes something (any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`) is refused
 with `403` when the browser marks it as coming from elsewhere: a `Sec-Fetch-Site` other than `same-origin` or

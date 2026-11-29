@@ -70,17 +70,30 @@ class SecurityConfigurationTest {
     @Rulebook("AC-014")
     void bearerTokensAloneSecureTheVenueButOnlyWithAnAudience() {
         runner.withPropertyValues(properties("lob.security.oidc.issuer-uri=https://idp.example.test",
-                "lob.security.oidc.audience=lob-venue"))
-                .run(context -> assertThat(context).as("no Basic user: tokens only").hasNotFailed());
+                "lob.security.oidc.audience=lob-venue", "lob.security.oidc.jwk-set-uri=http://127.0.0.1:1/keys"))
+                .run(context -> assertThat(context).as("no Basic user: tokens only, provider unreachable")
+                        .hasNotFailed());
         LobProperties.OidcProperties noAudience = new LobProperties.OidcProperties("https://idp.example.test",
                 "http://127.0.0.1:1/keys", null, "lob_roles", "lob_member", java.time.Duration.ofSeconds(60));
         assertThatIllegalStateException().isThrownBy(() -> BearerTokens.decoder(noAudience))
                 .withMessageContaining("lob.security.oidc.audience is not");
         assertThat(new LobProperties.OidcProperties(" ", null, null, "r", "m", java.time.Duration.ZERO).enabled())
                 .isFalse();
-        assertThat(BearerTokens.decoder(new LobProperties.OidcProperties("https://idp.example.test", null,
-                "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60))))
-                .as("keys from the issuer's discovery, fetched at the first token").isNotNull();
+        var down = BearerTokens.decoder(new LobProperties.OidcProperties("https://idp.example.test",
+                "http://127.0.0.1:1/keys", "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60)));
+        long started = System.nanoTime();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> down.decode("eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ"
+                        + ".eyJzdWIiOiJ4In0.c2lnbmF0dXJl"))
+                .as("the provider down: a token is refused at once, as a bad one")
+                .isInstanceOf(org.springframework.security.oauth2.jwt.BadJwtException.class);
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(5));
+        assertThatIllegalStateException().as("no discovery: the venue never fetches the issuer's configuration")
+                .isThrownBy(() -> BearerTokens.decoder(new LobProperties.OidcProperties("https://idp.example.test",
+                        null, "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60))))
+                .withMessageContaining("jwk-set-uri is not");
+        assertThatIllegalStateException().isThrownBy(() -> BearerTokens.decoder(new LobProperties.OidcProperties(
+                "https://idp.example.test", "not a url", "lob-venue", "lob_roles", "lob_member",
+                java.time.Duration.ofSeconds(60)))).withMessageContaining("is not a URL");
     }
 
     @Test

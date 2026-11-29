@@ -12,6 +12,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.DefaultAuthenticationEventPublisher;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -21,6 +23,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -141,7 +144,8 @@ class SecurityConfiguration {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, LobProperties properties) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, LobProperties properties,
+            org.springframework.context.ApplicationEventPublisher events) throws Exception {
         // A browser that has answered a Basic challenge resends the credentials on its own, so a page on
         // another site could make it act for the user. The CSRF filter therefore applies to every write a
         // browser marks as cross-site, and to form bodies; such a request cannot carry a token (none is ever
@@ -159,8 +163,12 @@ class SecurityConfiguration {
         }
         if (oidc(properties)) {                                            // AC-014
             LobProperties.OidcProperties oidc = properties.security().oidc();
-            http.oauth2ResourceServer(o -> o.jwt(j -> j.decoder(BearerTokens.decoder(oidc))
-                    .jwtAuthenticationConverter(BearerTokens.converter(oidc))));
+            // Its own manager: a refused token is audited once (AC-006), never handed on to the Basic provider.
+            JwtAuthenticationProvider tokens = new JwtAuthenticationProvider(BearerTokens.decoder(oidc));
+            tokens.setJwtAuthenticationConverter(BearerTokens.converter(oidc));
+            ProviderManager manager = new ProviderManager(tokens);
+            manager.setAuthenticationEventPublisher(new DefaultAuthenticationEventPublisher(events));
+            http.oauth2ResourceServer(o -> o.jwt(j -> j.authenticationManager(manager)));
         }
         return http.authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
