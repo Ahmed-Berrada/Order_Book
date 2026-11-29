@@ -6,13 +6,24 @@ import java.util.Objects;
 /**
  * Where a primary replicates its command journals (RS-014): the standby's address, the secret both share to
  * authenticate the link, how long the primary waits for the standby to confirm before it halts (RS-015), and the TLS
- * the link runs over, or {@code null} for none (RS-017).
+ * the link runs over, or {@code null} for none; without TLS, a standby beyond loopback is refused unless
+ * {@code clearTextAllowed} (RS-017).
  */
-public record ReplicationTarget(String host, int port, byte[] secret, Duration timeout, ReplicationTls tls) {
+public record ReplicationTarget(String host, int port, byte[] secret, Duration timeout, ReplicationTls tls,
+        boolean clearTextAllowed) {
 
-    /** A link without TLS (RS-017: for a standby on the same machine or a network already encrypted). */
+    /** A link without TLS, to a standby on loopback only (RS-017). */
     public ReplicationTarget(String host, int port, byte[] secret, Duration timeout) {
-        this(host, port, secret, timeout, null);
+        this(host, port, secret, timeout, null, false);
+    }
+
+    /**
+     * A link over TLS, or without it to a standby on loopback only (RS-017).
+     *
+     * @param tls the link's TLS, or null for none
+     */
+    public ReplicationTarget(String host, int port, byte[] secret, Duration timeout, ReplicationTls tls) {
+        this(host, port, secret, timeout, tls, false);
     }
 
     public ReplicationTarget {

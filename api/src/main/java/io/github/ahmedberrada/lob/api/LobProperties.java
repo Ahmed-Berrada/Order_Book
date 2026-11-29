@@ -87,7 +87,7 @@ public record LobProperties(
                             + "with lob.replication.allow-clear-text=true (RS-017)");
                 }
                 return new io.github.ahmedberrada.lob.journal.ReplicationTarget(standbyHost, standbyPort,
-                        java.nio.file.Files.readAllBytes(secretFile), timeout, link);
+                        java.nio.file.Files.readAllBytes(secretFile), timeout, link, allowClearText);
             } catch (java.io.IOException e) {
                 throw new IllegalStateException("cannot read the replication secret: " + e.getMessage(), e);
             }
@@ -101,6 +101,10 @@ public record LobProperties(
 
         io.github.ahmedberrada.lob.journal.ReplicationTls toTls() {
             if (!enabled) {
+                if (keyStore != null || trustStore != null) {
+                    throw new IllegalStateException("lob.replication.tls has stores but is not enabled: set "
+                            + "lob.replication.tls.enabled=true, or remove them (RS-017)");
+                }
                 return null;
             }
             if (keyStore == null || keyStorePassword == null || trustStore == null || trustStorePassword == null) {
