@@ -233,11 +233,24 @@ public record LobProperties(
      * @param id         the member ID, positive; 0 is the operator
      * @param fixCompIds TargetCompIDs of its FIX sessions; a session in no member takes an ID derived from
      *                   its CompID
+     * @param creditLimit what the member may have at stake across the venue, in its currency (RK-008); {@code 0} or
+     *                    left out, no limit
      */
     public record MemberProperties(
             @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
             @Valid LimitProperties limits, @Valid MemberThrottleProperties throttle,
-            @DefaultValue List<String> restrictedInstruments) {
+            @DefaultValue List<String> restrictedInstruments, @PositiveOrZero BigDecimal creditLimit) {
+    }
+
+    /** Each member with a credit limit across the venue, and its limit (RK-008). */
+    java.util.Map<Long, BigDecimal> creditLimits() {
+        java.util.Map<Long, BigDecimal> limits = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            if (member.creditLimit() != null && member.creditLimit().signum() > 0) {
+                limits.put(member.id(), member.creditLimit());
+            }
+        }
+        return java.util.Map.copyOf(limits);
     }
 
     /** For each member restricted from some instruments, their symbols (RK-007). */

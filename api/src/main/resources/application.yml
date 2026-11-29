@@ -80,6 +80,8 @@ lob:
   #       max-net-position: 50000
   #     # Instruments it may not enter orders in; its cancels are still accepted (RK-007).
   #     restricted-instruments: [MSFT]
+  #     # What it may have at stake across every instrument: open orders, parked stops, positions (RK-008).
+  #     credit-limit: "5000000.00"
   #     # Its own throttles, value by value over lob.throttle (OE-010); 0 means no limit.
   #     throttle:
   #       messages-per-second: 5000

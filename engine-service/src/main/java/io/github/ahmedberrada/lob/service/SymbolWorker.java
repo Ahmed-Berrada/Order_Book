@@ -73,6 +73,7 @@ final class SymbolWorker implements AutoCloseable {
     /** A flush failed: the engine's memory holds commands of unknown outcome, so nothing is read from it. */
     private volatile boolean stateUnknown;
     private final CommandObserver observer;
+    private final CreditLimits credit;
     private final int capacity;
     /**
      * The groups the instrument's thread has finished, in order, waiting to be reported: the listeners run and the
@@ -97,6 +98,13 @@ final class SymbolWorker implements AutoCloseable {
 
     SymbolWorker(JournaledEngine engine, int queueCapacity, List<EventListener> listeners,
             CommandObserver observer) {
+        this(engine, queueCapacity, listeners, observer, null);
+    }
+
+    /** @param credit told after each command what the limited members have at stake here (RK-008), or null */
+    SymbolWorker(JournaledEngine engine, int queueCapacity, List<EventListener> listeners,
+            CommandObserver observer, CreditLimits credit) {
+        this.credit = credit;
         this.observer = observer;
         this.capacity = queueCapacity;
         this.symbol = engine.instrument().symbol();
@@ -137,6 +145,9 @@ final class SymbolWorker implements AutoCloseable {
                 long started = System.nanoTime();
                 EventBatch batch = engine.process(command, memberId);
                 took[0] = System.nanoTime() - started;
+                if (credit != null) {           // before the future completes, so before its reservation goes
+                    credit.report(symbol, engine);
+                }
                 if (engine.isStopped()) {       // a later write failed: this command counts, the next ones do not
                     halt(new UncheckedIOException("event journal, snapshot or journal seal write failed", engine.failure()));
                 }

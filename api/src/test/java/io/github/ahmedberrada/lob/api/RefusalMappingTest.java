@@ -112,4 +112,12 @@ class RefusalMappingTest {
                 .hasStatus(HttpStatus.FORBIDDEN).bodyJson()
                 .isLenientlyEqualTo("{\"reason\":\"RESTRICTED\",\"status\":403}");
     }
+
+    @Test
+    @Rulebook("RK-008")
+    void anOrderOverTheCreditLimitIsForbidden() {
+        assertThat(placeOrderFailingWith(new RequestRefusedException(Reason.CREDIT_LIMIT, "AAPL")))
+                .hasStatus(HttpStatus.FORBIDDEN).bodyJson()
+                .isLenientlyEqualTo("{\"reason\":\"CREDIT_LIMIT\",\"status\":403}");
+    }
 }

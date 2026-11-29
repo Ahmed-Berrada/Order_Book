@@ -38,11 +38,14 @@ public final class MatchingService implements AutoCloseable {
     private final CommandObserver observer;
     /** For each member, the symbols it may not enter orders in (RK-007). */
     private final Map<Long, java.util.Set<String>> restricted;
+    /** Each limited member's exposure across the venue (RK-008). */
+    private final CreditLimits credit;
 
     private MatchingService(Map<String, InstrumentConfig> instruments, Map<String, SymbolWorker> workers,
             Map<String, RecoveryReport> recoveries, List<EventListener> listeners, Throttles throttles,
-            CommandObserver observer, Map<Long, java.util.Set<String>> restricted) {
+            CommandObserver observer, Map<Long, java.util.Set<String>> restricted, CreditLimits credit) {
         this.restricted = restricted;
+        this.credit = credit;
         this.listeners = listeners;
         this.throttles = throttles;
         this.observer = observer;
@@ -100,6 +103,20 @@ public final class MatchingService implements AutoCloseable {
             JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
             IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted)
             throws IOException {
+        return start(dataDirectory, instruments, options, timeSource, queueCapacity, observer, limits, memberLimits,
+                restricted, Map.of());
+    }
+
+    /**
+     * Like {@link #start(Path, List, JournalOptions, TimeSource, int, CommandObserver, IngressLimits, Map, Map)},
+     * some members with a credit limit across the venue (RK-008).
+     *
+     * @param creditLimits each limited member's limit, in the instruments' currency; each must be positive
+     */
+    public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
+            JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
+            IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted,
+            Map<Long, java.math.BigDecimal> creditLimits) throws IOException {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         Objects.requireNonNull(observer, "observer");
         Objects.requireNonNull(limits, "limits");
@@ -122,6 +139,7 @@ public final class MatchingService implements AutoCloseable {
             }
             copy.put(member, java.util.Set.copyOf(symbols));
         });
+        CreditLimits credit = new CreditLimits(creditLimits, bySymbol);
         Map<String, SymbolWorker> workers = new LinkedHashMap<>();
         Map<String, RecoveryReport> recoveries = new LinkedHashMap<>();
         List<EventListener> listeners = new CopyOnWriteArrayList<>();
@@ -132,7 +150,11 @@ public final class MatchingService implements AutoCloseable {
                 JournaledEngine engine = JournaledEngine.open(
                         dataDirectory.resolve(config.symbol()), config.instrument(), options, timeSource);
                 recoveries.put(config.symbol(), engine.recovery());
-                workers.put(config.symbol(), new SymbolWorker(engine, queueCapacity, listeners, observer));
+                if (!credit.isEmpty()) {
+                    credit.report(config.symbol(), engine);      // positions and orders recovered (RK-008)
+                }
+                workers.put(config.symbol(), new SymbolWorker(engine, queueCapacity, listeners, observer,
+                        credit.isEmpty() ? null : credit));
             }
         } catch (IOException | RuntimeException e) {
             IOException closeFailure = closeAll(workers.values());
@@ -141,7 +163,7 @@ public final class MatchingService implements AutoCloseable {
             }
             throw e;
         }
-        return new MatchingService(bySymbol, workers, recoveries, listeners, throttles, observer, copy);
+        return new MatchingService(bySymbol, workers, recoveries, listeners, throttles, observer, copy, credit);
     }
 
     /** Journals and processes a command for an instrument (OE-003, OE-004). */
@@ -170,8 +192,15 @@ public final class MatchingService implements AutoCloseable {
             if (entersOrder(command) && restricted.getOrDefault(memberId, java.util.Set.of()).contains(symbol)) {
                 return CompletableFuture.failedFuture(new RequestRefusedException(Reason.RESTRICTED, symbol));
             }
+            CreditLimits.Reservation reservation;
+            try {
+                reservation = credit.reserve(symbol, command, memberId);
+            } catch (RequestRefusedException e) {
+                return CompletableFuture.failedFuture(e);
+            }
             RequestRefusedException refusal = throttles.check(symbol, command, memberId);
             if (refusal != null) {
+                credit.release(reservation);
                 try {
                     observer.throttled(symbol, memberId, refusal.reason());
                 } catch (RuntimeException e) {
@@ -183,8 +212,16 @@ public final class MatchingService implements AutoCloseable {
             if (result.isCompletedExceptionally()) {
                 throttles.release(symbol, command, memberId);    // refused before the queue: not a message
             }
+            if (reservation != CreditLimits.Reservation.NONE) {
+                result.whenComplete((batch, failure) -> credit.release(reservation));  // reported by then
+            }
             return result;
         });
+    }
+
+    /** A member's exposure across the venue, reservations included, or null if it has no credit limit (RK-008). */
+    java.math.BigDecimal creditExposure(long memberId) {
+        return credit.exposure(memberId);
     }
 
     /** Registers a listener for the events of every instrument, from the next command on. */

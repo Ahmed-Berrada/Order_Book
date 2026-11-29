@@ -129,7 +129,7 @@ public final class MatchingEngine {
                 throw new IllegalArgumentException("invalid parked stop: " + stop);
             }
             engine.parkedStops.put(stop.orderId(), stop);
-            engine.parkedExposure(stop.memberId()).add(stop.side(), stop.quantity());
+            engine.parkedExposure(stop.memberId()).add(stop.side(), stop.quantity(), stop.exposurePriceTicks());
         }
         return engine;
     }
@@ -161,6 +161,35 @@ public final class MatchingEngine {
             }
         });
         return states;
+    }
+
+    /**
+     * What a member has at stake in this instrument, in ticks times lots (RK-008): its open orders at their prices and
+     * its parked stops at their limit (or stop) prices, both sides, plus its net position at the last trade price.
+     */
+    public long exposureTicks(long memberId) {
+        Exposure resting = book.exposureOf(memberId);
+        Exposure parked = parkedExposures.get(memberId);
+        MemberRecord record = members.get(memberId);
+        long position = record == null ? 0 : Math.abs(record.netPosition);
+        long open = saturatedAdd(notional(resting), notional(parked));
+        long held = position * lastTradePrice;
+        return saturatedAdd(open, Math.multiplyHigh(position, lastTradePrice) != 0 || held < 0 ? Long.MAX_VALUE : held);
+    }
+
+    /** A sum that wrapped past the range reads as the most there is: never as less than is at stake. */
+    private static long notional(Exposure exposure) {
+        return exposure == null ? 0 : exposure.notional < 0 ? Long.MAX_VALUE : exposure.notional;
+    }
+
+    private static long saturatedAdd(long a, long b) {
+        long sum = a + b;
+        return ((a ^ sum) & (b ^ sum)) < 0 ? Long.MAX_VALUE : sum;
+    }
+
+    /** The price of the last trade, in ticks, or 0 before the first. */
+    public long lastTradePriceTicks() {
+        return lastTradePrice;
     }
 
     /** A member's net position in lots: bought minus sold (RK-003). */
@@ -452,7 +481,7 @@ public final class MatchingEngine {
         }
         events.add(new OrderAccepted(nextSequence++, orderId));
         parkedStops.put(orderId, parked);
-        parkedExposure(currentMember).add(parked.side(), parked.quantity());
+        parkedExposure(currentMember).add(parked.side(), parked.quantity(), parked.exposurePriceTicks());
         events.add(new OrderParked(nextSequence++, orderId, stop.side(), stop.stopPriceTicks(), stop.quantity()));
     }
 
@@ -599,7 +628,7 @@ public final class MatchingEngine {
     private ParkedStop removeParked(long orderId) {
         ParkedStop stop = parkedStops.remove(orderId);
         if (stop != null) {
-            parkedExposure(stop.memberId()).remove(stop.side(), stop.quantity());
+            parkedExposure(stop.memberId()).remove(stop.side(), stop.quantity(), stop.exposurePriceTicks());
         }
         return stop;
     }

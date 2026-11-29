@@ -91,3 +91,22 @@ always take out what it has in the market. Unlike a suspension (RK-004), the res
 configuration, not an operator's action: it leaves the member's open orders in place, and lifting it is a change of
 configuration and a restart.
 
+**RK-008: Credit limit.** A configured member may have a credit limit across the venue
+(`lob.members[i].credit-limit`, in the venue's currency; `0` or left out, none). What the member has at stake is,
+summed over every instrument: each open order at its price times its open quantity, each parked stop at its limit
+price (a stop-market at its stop price) times its quantity, both sides counted, and its net position, bought or
+sold, at the instrument's last trade price. A new order, stop order or replace that could take this over the limit
+is refused with `CREDIT_LIMIT` before it reaches the instrument, so it is neither journaled nor counted by the
+throttles. The order is reckoned at its price times its quantity (a replace at its new price and quantity, a stop at
+its limit price or else its stop price), a market order at the instrument's last trade price, or before any trade at
+its maximum price. Cancels and mass cancels are never refused.
+
+Each instrument reports, on its own thread after every command, what each limited member has at stake there; an
+order sets aside what it could add when it is accepted for the instrument and gives it back once that instrument has
+reported its outcome. Orders sent to several instruments at once therefore never take a member over its limit
+together; at worst one is refused that would have fitted a moment later, because the order it replaces, or the
+order just filled, still counts until its instrument reports. The check is an entry limit, not a margin system:
+- a market order may trade at worse prices than the last trade, and a position grows in value as the price moves;
+  either can take a member over its limit, after which only orders that fit again are accepted;
+- nothing already in the market is cancelled;
+- buys and sells count alike, including an order that would close a position.

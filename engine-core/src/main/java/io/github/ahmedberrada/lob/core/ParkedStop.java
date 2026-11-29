@@ -27,4 +27,9 @@ public record ParkedStop(
     boolean isTriggeredBy(long tradePriceTicks) {
         return side == Side.BUY ? tradePriceTicks >= stopPriceTicks : tradePriceTicks <= stopPriceTicks;
     }
+
+    /** The price a parked stop is reckoned at for a member's exposure: its limit, or its stop for a stop-market. */
+    long exposurePriceTicks() {
+        return limitPriceTicks != 0 ? limitPriceTicks : stopPriceTicks;
+    }
 }

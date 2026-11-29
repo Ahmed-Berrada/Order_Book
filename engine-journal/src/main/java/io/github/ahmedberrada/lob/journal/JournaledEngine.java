@@ -410,6 +410,16 @@ public final class JournaledEngine implements AutoCloseable {
         return failed;
     }
 
+    /** What a member has at stake in this instrument, in ticks times lots (RK-008). */
+    public long exposureTicks(long memberId) {
+        return engine.exposureTicks(memberId);
+    }
+
+    /** The price of the last trade, in ticks, or 0 before the first. */
+    public long lastTradePriceTicks() {
+        return engine.lastTradePriceTicks();
+    }
+
     /** Read-only view of the resting orders. */
     public OrderBook book() {
         return engine.book();

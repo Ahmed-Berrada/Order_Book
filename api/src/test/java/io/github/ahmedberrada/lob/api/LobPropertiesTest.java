@@ -73,6 +73,18 @@ class LobPropertiesTest {
     }
 
     @Test
+    @io.github.ahmedberrada.lob.core.Rulebook("RK-008")
+    void readsEachMembersCreditLimitZeroMeaningNone() {
+        runner.withPropertyValues(VALID).withPropertyValues("lob.members[0].id=1", "lob.members[0].name=Limited",
+                "lob.members[0].credit-limit=2500000.50", "lob.members[1].id=2", "lob.members[1].name=Zero",
+                "lob.members[1].credit-limit=0", "lob.members[2].id=3", "lob.members[2].name=Plain")
+                .run(context -> assertThat(context.getBean(LobProperties.class).creditLimits())
+                        .containsExactly(java.util.Map.entry(1L, new java.math.BigDecimal("2500000.50"))));
+        runner.withPropertyValues(VALID).withPropertyValues("lob.members[0].id=1", "lob.members[0].name=Negative",
+                "lob.members[0].credit-limit=-1").run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
     void readsTheSelfTradeMode() {
         runner.withPropertyValues(VALID).withPropertyValues("lob.fix.self-trade-mode=CANCEL_BOTH").run(context ->
                 assertThat(context.getBean(LobProperties.class).fix().selfTradeMode()).isEqualTo(SelfTradeMode.CANCEL_BOTH));
