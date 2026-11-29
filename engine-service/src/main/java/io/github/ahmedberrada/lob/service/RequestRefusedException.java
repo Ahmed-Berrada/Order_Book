@@ -25,7 +25,9 @@ public final class RequestRefusedException extends RuntimeException {
         /** The member is over its message rate (OE-008). */
         THROTTLED,
         /** The member is over its order-to-trade ratio for the day (OE-009). */
-        ORDER_TO_TRADE_LIMIT
+        ORDER_TO_TRADE_LIMIT,
+        /** The member may not enter orders in this instrument (RK-007). */
+        RESTRICTED
     }
 
     private final Reason reason;

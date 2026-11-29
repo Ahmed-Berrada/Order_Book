@@ -311,4 +311,28 @@ class MatchingServiceTest {
             default -> new LimitOrder(side, random.nextLong(9_990, 10_011), random.nextLong(1, 20));
         };
     }
+
+    @Test
+    @Rulebook("RK-007")
+    void aRestrictedMemberEntersNoOrderInThatInstrumentButMayCancel() throws IOException {
+        try (MatchingService service = MatchingService.start(directory, List.of(AAPL, MSFT), OPTIONS,
+                () -> 1_000_000L, 10_000, CommandObserver.NONE, IngressLimits.NONE, java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Set.of("AAPL")))) {
+            long resting = service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 8, null).join().events().stream()
+                    .filter(e -> e instanceof io.github.ahmedberrada.lob.core.OrderAccepted)
+                    .map(e -> ((io.github.ahmedberrada.lob.core.OrderAccepted) e).orderId()).findFirst().orElseThrow();
+            assertRefused(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, null), Reason.RESTRICTED);
+            assertRefused(service.submit("AAPL", new MarketOrder(Side.SELL, 1), 7, null), Reason.RESTRICTED);
+            assertRefused(service.submit("AAPL", new io.github.ahmedberrada.lob.core.ReplaceOrder(resting, 101, 1), 7,
+                    null), Reason.RESTRICTED);
+            assertThat(service.submit("AAPL", new io.github.ahmedberrada.lob.core.CancelOrder(resting), 7, null).join())
+                    .as("a cancel is never refused: here, of another member's order, which the engine rejects")
+                    .isNotNull();
+            assertThat(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 1), 7, null).join().events())
+                    .as("another instrument").isNotEmpty();
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> MatchingService.start(directory.resolve("x"),
+                List.of(AAPL), OPTIONS, () -> 1L, 10, CommandObserver.NONE, IngressLimits.NONE, java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Set.of("TSLA")))).withMessageContaining("not listed (RK-007)");
+    }
 }

@@ -36,10 +36,13 @@ public final class MatchingService implements AutoCloseable {
     private final Map<String, RecoveryReport> recoveries;
     private final Throttles throttles;
     private final CommandObserver observer;
+    /** For each member, the symbols it may not enter orders in (RK-007). */
+    private final Map<Long, java.util.Set<String>> restricted;
 
     private MatchingService(Map<String, InstrumentConfig> instruments, Map<String, SymbolWorker> workers,
             Map<String, RecoveryReport> recoveries, List<EventListener> listeners, Throttles throttles,
-            CommandObserver observer) {
+            CommandObserver observer, Map<Long, java.util.Set<String>> restricted) {
+        this.restricted = restricted;
         this.listeners = listeners;
         this.throttles = throttles;
         this.observer = observer;
@@ -83,6 +86,20 @@ public final class MatchingService implements AutoCloseable {
     public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
             JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
             IngressLimits limits, Map<Long, IngressLimits> memberLimits) throws IOException {
+        return start(dataDirectory, instruments, options, timeSource, queueCapacity, observer, limits, memberLimits,
+                Map.of());
+    }
+
+    /**
+     * Like {@link #start(Path, List, JournalOptions, TimeSource, int, CommandObserver, IngressLimits, Map)}, some
+     * members restricted from entering orders in some instruments (RK-007).
+     *
+     * @param restricted for each member, the symbols it may not enter orders in; each must be listed
+     */
+    public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
+            JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
+            IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted)
+            throws IOException {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         Objects.requireNonNull(observer, "observer");
         Objects.requireNonNull(limits, "limits");
@@ -95,6 +112,16 @@ public final class MatchingService implements AutoCloseable {
                 throw new IllegalArgumentException("duplicate instrument: " + config.symbol());
             }
         }
+        Map<Long, java.util.Set<String>> copy = new java.util.HashMap<>();
+        restricted.forEach((member, symbols) -> {
+            for (String symbol : symbols) {
+                if (!bySymbol.containsKey(symbol)) {
+                    throw new IllegalArgumentException("member " + member + " is restricted from " + symbol
+                            + ", which is not listed (RK-007)");
+                }
+            }
+            copy.put(member, java.util.Set.copyOf(symbols));
+        });
         Map<String, SymbolWorker> workers = new LinkedHashMap<>();
         Map<String, RecoveryReport> recoveries = new LinkedHashMap<>();
         List<EventListener> listeners = new CopyOnWriteArrayList<>();
@@ -114,7 +141,7 @@ public final class MatchingService implements AutoCloseable {
             }
             throw e;
         }
-        return new MatchingService(bySymbol, workers, recoveries, listeners, throttles, observer);
+        return new MatchingService(bySymbol, workers, recoveries, listeners, throttles, observer, copy);
     }
 
     /** Journals and processes a command for an instrument (OE-003, OE-004). */
@@ -140,6 +167,9 @@ public final class MatchingService implements AutoCloseable {
             throw new IllegalArgumentException("member ID must not be negative: " + memberId);
         }
         return withWorker(symbol, worker -> {
+            if (entersOrder(command) && restricted.getOrDefault(memberId, java.util.Set.of()).contains(symbol)) {
+                return CompletableFuture.failedFuture(new RequestRefusedException(Reason.RESTRICTED, symbol));
+            }
             RequestRefusedException refusal = throttles.check(symbol, command, memberId);
             if (refusal != null) {
                 try {
@@ -265,5 +295,13 @@ public final class MatchingService implements AutoCloseable {
             }
         }
         return failure;
+    }
+
+    /** A new order or a replace: what a restricted member may not send; a cancel always may (RK-007). */
+    private static boolean entersOrder(Command command) {
+        return command instanceof io.github.ahmedberrada.lob.core.LimitOrder
+                || command instanceof io.github.ahmedberrada.lob.core.MarketOrder
+                || command instanceof io.github.ahmedberrada.lob.core.StopOrder
+                || command instanceof io.github.ahmedberrada.lob.core.ReplaceOrder;
     }
 }
