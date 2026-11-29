@@ -101,6 +101,12 @@ class SecurityConfiguration {
                 throw new IllegalStateException("the password of " + user.name()
                         + " is not a hash with an algorithm prefix such as {bcrypt}; plain text is refused");
             }
+            boolean admin = user.roles().contains(LobProperties.Role.ADMIN);
+            if (!admin && user.roles().contains(LobProperties.Role.MEMBER)
+                    && user.memberId() > 0 && !properties.memberIds().contains(user.memberId())) {
+                throw new IllegalStateException("the member user " + user.name() + " acts for member "
+                        + user.memberId() + ", which is not in lob.members (AC-015)");
+            }
             users.add(org.springframework.security.core.userdetails.User.withUsername(user.name())
                     .password(user.password())
                     .authorities(authorities(user.name(), user.roles(), user.memberId())).build());
@@ -165,7 +171,7 @@ class SecurityConfiguration {
             LobProperties.OidcProperties oidc = properties.security().oidc();
             // Its own manager: a refused token is audited once (AC-006), never handed on to the Basic provider.
             JwtAuthenticationProvider tokens = new JwtAuthenticationProvider(BearerTokens.decoder(oidc));
-            tokens.setJwtAuthenticationConverter(BearerTokens.converter(oidc));
+            tokens.setJwtAuthenticationConverter(BearerTokens.converter(oidc, properties.memberIds()));
             ProviderManager manager = new ProviderManager(tokens);
             manager.setAuthenticationEventPublisher(new DefaultAuthenticationEventPublisher(events));
             http.oauth2ResourceServer(o -> o.jwt(j -> j.authenticationManager(manager)));

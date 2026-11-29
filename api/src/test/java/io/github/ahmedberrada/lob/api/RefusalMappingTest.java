@@ -44,6 +44,9 @@ class RefusalMappingTest {
     @MockitoBean
     MatchingService service;
 
+    @MockitoBean
+    LobProperties properties;                        // no members: the orders here are the operator's
+
     @BeforeEach
     void listAapl() {
         when(service.instrument("AAPL")).thenReturn(Optional.of(AAPL));

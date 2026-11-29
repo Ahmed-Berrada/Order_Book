@@ -26,6 +26,8 @@ class ThrottleApiTest {
     static void venue(DynamicPropertyRegistry registry) {
         TemporaryVenue.register(registry);
         registry.add("lob.throttle.messages-per-second", () -> "1");
+        registry.add("lob.members[0].id", () -> "2");                // only a configured member (AC-015)
+        registry.add("lob.members[0].name", () -> "Beta");
     }
 
     @Autowired

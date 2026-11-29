@@ -67,6 +67,21 @@ class SecurityConfigurationTest {
     }
 
     @Test
+    @Rulebook("AC-015")
+    void aMemberUserForNoMemberOfTheVenueStopsTheVenue() {
+        String hash = ENCODER.encode("x");
+        runner.withPropertyValues(properties("lob.security.users[0].name=alice",
+                "lob.security.users[0].password=" + hash, "lob.security.users[0].roles[0]=MEMBER",
+                "lob.security.users[0].member-id=7"))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "the member user alice acts for member 7, which is not in lob.members (AC-015)"));
+        runner.withPropertyValues(properties("lob.security.users[0].name=alice",
+                "lob.security.users[0].password=" + hash, "lob.security.users[0].roles[0]=MEMBER",
+                "lob.security.users[0].member-id=7", "lob.members[0].id=7", "lob.members[0].name=Seven"))
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
     @Rulebook("AC-014")
     void bearerTokensAloneSecureTheVenueButOnlyWithAnAudience() {
         runner.withPropertyValues(properties("lob.security.oidc.issuer-uri=https://idp.example.test",

@@ -107,7 +107,8 @@ final class BearerTokens {
     }
 
     /** From a checked token to the venue's authorities; a token whose roles the venue cannot read is refused. */
-    static Converter<Jwt, AbstractAuthenticationToken> converter(LobProperties.OidcProperties oidc) {
+    static Converter<Jwt, AbstractAuthenticationToken> converter(LobProperties.OidcProperties oidc,
+            java.util.Set<Long> members) {
         return jwt -> {
             List<LobProperties.Role> roles = new ArrayList<>();
             Object claim = jwt.getClaims().get(oidc.rolesClaim());
@@ -126,6 +127,9 @@ final class BearerTokens {
                 }
             }
             long member = member(jwt.getClaims().get(oidc.memberClaim()));
+            if (member > 0 && !roles.contains(LobProperties.Role.ADMIN) && !members.contains(member)) {
+                throw refused("the token's member is not a member of the venue");      // AC-015
+            }
             Collection<GrantedAuthority> authorities;
             try {
                 authorities = SecurityConfiguration.authorities(jwt.getSubject(), roles, member);
