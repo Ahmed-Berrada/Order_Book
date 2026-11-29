@@ -190,6 +190,27 @@ class GroupCommitTest {
     }
 
     @Test
+    void anErrorOnTheInstrumentsThreadFailsItsGroupAndTheWorkerStillCloses() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        TimeSource failing = () -> {
+            if (calls.incrementAndGet() == 2) {
+                throw new StackOverflowError("simulated, in the engine");
+            }
+            return 1_000_000L * calls.get();
+        };
+        engine = JournaledEngine.open(directory, INSTRUMENT, new JournalOptions(FsyncPolicy.GROUP, 0), failing);
+        worker = new SymbolWorker(engine, 1_000, List.of());
+        assertThat(worker.submit(buy(100)).join().commandSequence()).isEqualTo(1);
+        CompletableFuture<EventBatch> second = worker.submit(buy(90));
+        assertThat(second).as("not left waiting").failsWithin(java.time.Duration.ofSeconds(10));
+        assertThat(worker.isHalted()).isTrue();
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), worker::close,
+                "the publisher stops once the instrument's thread has died");
+        worker = null;
+        engine = null;
+    }
+
+    @Test
     void anErrorInsideAGroupFailsEveryTaskOfItInsteadOfLeavingThemWaiting() throws Exception {
         engine = JournaledEngine.open(directory, INSTRUMENT, new JournalOptions(FsyncPolicy.GROUP, 0), clock);
         EventListener dies = (symbol, batch, context) -> {

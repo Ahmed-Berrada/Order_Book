@@ -249,6 +249,14 @@ final class SymbolWorker implements AutoCloseable {
     }
 
     private void runLoop() {
+        try {
+            serve();
+        } finally {
+            instrumentDone = true;                     // even after an Error: the publisher drains, then stops
+        }
+    }
+
+    private void serve() {
         int groupSize = engine.groupCommit() ? MAX_GROUP : 1;
         List<Task<?>> group = new ArrayList<>(groupSize);
         List<Done<?>> done = new ArrayList<>(groupSize);
@@ -287,7 +295,6 @@ final class SymbolWorker implements AutoCloseable {
                 done.clear();
             }
         }
-        instrumentDone = true;
     }
 
     private void putReport(Runnable report) {
