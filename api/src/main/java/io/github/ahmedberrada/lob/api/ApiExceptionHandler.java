@@ -43,6 +43,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             case RESTRICTED -> problem(HttpStatus.FORBIDDEN, "Instrument restricted",
                     "This member may not enter orders in " + e.symbol() + "; cancels are still accepted",
                     e.reason().name());
+            case CREDIT_LIMIT -> problem(HttpStatus.FORBIDDEN, "Credit limit exceeded",
+                    "This order would take the member over its credit limit across the venue; cancels are still"
+                            + " accepted", e.reason().name());
         };
     }
 

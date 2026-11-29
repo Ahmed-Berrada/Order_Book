@@ -29,6 +29,7 @@ class VenueConfiguration {
                         properties.replication() == null ? null : properties.replication().target()),
                 TimeSource.system(), properties.queueCapacity(),
                 meters == null ? CommandObserver.NONE : new MicrometerCommandObserver(meters),
-                properties.throttle().limits(), properties.memberThrottles(), properties.restrictedInstruments());
+                properties.throttle().limits(), properties.memberThrottles(), properties.restrictedInstruments(),
+                properties.creditLimits());
     }
 }
