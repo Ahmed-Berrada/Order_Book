@@ -236,7 +236,32 @@ public record LobProperties(
      */
     public record MemberProperties(
             @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
-            @Valid LimitProperties limits) {
+            @Valid LimitProperties limits, @Valid MemberThrottleProperties throttle) {
+    }
+
+    /**
+     * A member's own throttles (OE-010): each value given replaces the venue's ({@code lob.throttle}) for this member,
+     * {@code 0} meaning no limit; a value left out is the venue's.
+     */
+    public record MemberThrottleProperties(@PositiveOrZero Integer messagesPerSecond,
+            @PositiveOrZero Integer maxOrderToTradeRatio, @PositiveOrZero Integer orderToTradeMinimum) {
+
+        IngressLimits over(IngressLimits venue) {
+            return new IngressLimits(messagesPerSecond == null ? venue.messagesPerSecond() : messagesPerSecond,
+                    maxOrderToTradeRatio == null ? venue.maxOrderToTradeRatio() : maxOrderToTradeRatio,
+                    orderToTradeMinimum == null ? venue.orderToTradeMinimum() : orderToTradeMinimum);
+        }
+    }
+
+    /** The members whose throttles are their own (OE-010). */
+    java.util.Map<Long, IngressLimits> memberThrottles() {
+        java.util.Map<Long, IngressLimits> limits = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            if (member.throttle() != null) {
+                limits.put(member.id(), member.throttle().over(throttle.limits()));
+            }
+        }
+        return java.util.Map.copyOf(limits);
     }
 
     /**

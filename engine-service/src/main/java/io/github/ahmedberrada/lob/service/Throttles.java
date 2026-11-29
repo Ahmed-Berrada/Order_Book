@@ -25,13 +25,23 @@ final class Throttles implements EventListener {
     private static final long MICROS_PER_SECOND = 1_000_000L;
     private static final long MICROS_PER_DAY = 86_400L * MICROS_PER_SECOND;
 
-    private final IngressLimits limits;
+    private final IngressLimits venue;
+    private final Map<Long, IngressLimits> members;
+    private final boolean anyRatio;
     private final TimeSource clock;
     private final Map<Long, Bucket> buckets = new ConcurrentHashMap<>();
     private final Map<Key, Ratio> ratios = new ConcurrentHashMap<>();
 
     Throttles(IngressLimits limits, TimeSource clock) {
-        this.limits = limits;
+        this(limits, Map.of(), clock);
+    }
+
+    /** @param members the limits of members that do not take the venue's (OE-010) */
+    Throttles(IngressLimits venue, Map<Long, IngressLimits> members, TimeSource clock) {
+        this.venue = venue;
+        this.members = Map.copyOf(members);
+        this.anyRatio = venue.maxOrderToTradeRatio() > 0
+                || this.members.values().stream().anyMatch(l -> l.maxOrderToTradeRatio() > 0);
         this.clock = clock;
     }
 
@@ -49,6 +59,7 @@ final class Throttles implements EventListener {
             return null;
         }
         long now = clock.nowMicros();
+        IngressLimits limits = limitsOf(memberId);
         Ratio ratio = limits.maxOrderToTradeRatio() == 0 ? null
                 : ratios.computeIfAbsent(new Key(symbol, memberId), k -> new Ratio());
         if (entersOrder) {
@@ -78,7 +89,7 @@ final class Throttles implements EventListener {
         if (memberId == 0 || !(entersOrder(command) || isCancel(command))) {
             return;
         }
-        if (entersOrder(command) && limits.messagesPerSecond() > 0) {
+        if (entersOrder(command) && limitsOf(memberId).messagesPerSecond() > 0) {
             Bucket bucket = buckets.get(memberId);
             if (bucket != null) {
                 bucket.refund();
@@ -88,6 +99,11 @@ final class Throttles implements EventListener {
         if (ratio != null) {
             ratio.unmessage();
         }
+    }
+
+    /** A member's own limits, or the venue's (OE-010). */
+    IngressLimits limitsOf(long memberId) {
+        return members.getOrDefault(memberId, venue);
     }
 
     /** A cancel, of one order or all (RK-006): counted as a message, never refused. */
@@ -102,8 +118,8 @@ final class Throttles implements EventListener {
 
     @Override
     public void onEvents(String symbol, EventBatch batch, Object context) {
-        if (limits.maxOrderToTradeRatio() == 0) {
-            return;
+        if (!anyRatio) {
+            return;                                  // no member has an order-to-trade limit: nothing to count
         }
         for (Event event : batch.events()) {
             if (event instanceof TradeExecuted trade) {
