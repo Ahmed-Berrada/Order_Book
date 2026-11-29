@@ -3,9 +3,9 @@ package io.github.ahmedberrada.lob.service;
 import io.github.ahmedberrada.lob.journal.EventBatch;
 
 /**
- * Told, on the instrument's thread, how long each command took from the engine's point of view (journal write
- * and matching; with {@code fsync: EVERY_COMMAND} the device flush too), and, with {@code GROUP}, how long each
- * group's flush took (ADR-0018, ADR-0020). Called only once the command is on the device, so a metric never
+ * Told how long each command took from the engine's point of view (journal write and matching; with
+ * {@code fsync: EVERY_COMMAND} the device flush too), on the instrument's publisher thread, and, with {@code GROUP},
+ * how long each group's flush took, on the instrument's thread (ADR-0018, ADR-0020, ADR-0026). Called only once the command is on the device, so a metric never
  * counts a command whose outcome is unknown. For metrics. It must be fast and must not throw; a failure is
  * logged and ignored.
  */

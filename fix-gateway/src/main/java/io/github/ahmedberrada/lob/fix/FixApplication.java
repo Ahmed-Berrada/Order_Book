@@ -99,7 +99,7 @@ import quickfix.fix44.TradingSessionStatus;
  * reports (ADR-0006, Rules of Engagement). Session-level messages are handled by QuickFIX/J.
  *
  * <p>Requests arrive on QuickFIX/J threads. Events arrive through {@link #onEvents} on the
- * instrument's writer thread, for every command whoever sent it (ADR-0004 §7), so the reports of one
+ * instrument's publisher thread (ADR-0026), for every command whoever sent it (ADR-0004 §7), so the reports of one
  * order are sent in event order and makers are told of their fills even when REST caused the trade.
  */
 final class FixApplication implements Application, EventListener {
@@ -580,7 +580,7 @@ final class FixApplication implements Application, EventListener {
     }
 
     /**
-     * Turns events into reports, on the instrument's writer thread, in event order (CT-012): the new
+     * Turns events into reports, on the instrument's publisher thread (ADR-0026), in event order (CT-012): the new
      * order's own reports if a FIX session sent it, and fill or cancel reports to the FIX owners of the
      * resting orders it touched.
      */

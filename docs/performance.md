@@ -171,8 +171,9 @@ empty book: the mix rests more orders than it cancels, and the book, and each sn
   it, in order: writing the command and its events to the journals, the snapshot every 10,000 commands, the
   ExecutionReports to the FIX sessions and the market-data updates. A short profile (Java Flight Recorder) found
   all four, but too few samples to apportion them exactly. Switching snapshots off changed little at 16,000.
-- What to try next, if one instrument must go faster: hand the ExecutionReports and market data to another thread,
-  so that the instrument's thread only journals and matches.
+- Since then the ExecutionReports and market data have moved to a publisher thread per instrument (ADR-0026): the
+  instrument's thread went from 53 to 21 µs of CPU a command, the publisher's takes 44 µs, so one instrument's
+  ceiling rose by about 20%, to about 23,000 commands a second here, for about a third more CPU in total.
 
 Reproduce: start a venue with the throttles off, then
 `java -cp engine-bench/target/benchmarks.jar io.github.ahmedberrada.lob.bench.FixLoadRun 127.0.0.1:9878 8000 20 AAPL MEMBER1,MEMBER2`
