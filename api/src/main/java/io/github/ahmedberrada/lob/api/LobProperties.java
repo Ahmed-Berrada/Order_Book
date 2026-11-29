@@ -149,7 +149,7 @@ public record LobProperties(
      * Bearer tokens from an OpenID Connect provider for the REST API (AC-014), on when {@code issuerUri} is set.
      *
      * @param issuerUri   the provider; a token's {@code iss} must be exactly this
-     * @param jwkSetUri   where its signing keys are; by default found from the issuer's discovery document
+     * @param jwkSetUri   where its signing keys are published (required: the venue does not discover it)
      * @param audience    the venue's audience: a token's {@code aud} must name it
      * @param rolesClaim  the claim listing the token's roles: {@code READ}, {@code MEMBER}, {@code ADMIN}
      * @param memberClaim the claim giving the member a {@code MEMBER} token acts for (AC-005)

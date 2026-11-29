@@ -54,6 +54,7 @@ class BearerTokenApiTest {
 
     private static final RSAKey KEY = generate("venue-idp");
     private static final RSAKey OTHER_KEY = generate("venue-idp");      // same key ID, not the provider's key
+    private static final java.util.concurrent.atomic.AtomicInteger FETCHES = new java.util.concurrent.atomic.AtomicInteger();
     private static final HttpServer JWKS = jwks();
 
     private static RSAKey generate(String id) {
@@ -69,6 +70,7 @@ class BearerTokenApiTest {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             byte[] body = new JWKSet(KEY.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
             server.createContext("/keys", exchange -> {
+                FETCHES.incrementAndGet();
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
@@ -114,13 +116,17 @@ class BearerTokenApiTest {
     }
 
     private static String token(RSAKey key, Consumer<JWTClaimsSet.Builder> change) {
+        return token(key, key.getKeyID(), JOSEObjectType.JWT, change);
+    }
+
+    private static String token(RSAKey key, String keyId, JOSEObjectType type, Consumer<JWTClaimsSet.Builder> change) {
         JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(AUDIENCE).subject("alice")
                 .expirationTime(Date.from(Instant.now().plusSeconds(300))).issueTime(new Date())
                 .claim("lob_roles", List.of("MEMBER")).claim("lob_member", 1);
         change.accept(claims);
         try {
-            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID())
-                    .type(JOSEObjectType.JWT).build(), claims.build());
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(keyId)
+                    .type(type).build(), claims.build());
             jwt.sign(new RSASSASigner(key));
             return jwt.serialize();
         } catch (Exception e) {
@@ -175,13 +181,35 @@ class BearerTokenApiTest {
                 new PlainJWT(new JWTClaimsSet.Builder().issuer(ISSUER).audience(AUDIENCE).subject("alice")
                         .expirationTime(Date.from(Instant.now().plusSeconds(300)))
                         .claim("lob_roles", List.of("ADMIN")).build()).serialize(),   // alg none
-                hmac());                                                              // a shared-secret signature
+                hmac(),                                                               // a shared-secret signature
+                token(KEY, KEY.getKeyID(), new JOSEObjectType("logout+jwt"), c -> { }),  // not an access token
+                token(c -> c.claim("cnf", java.util.Map.of("x5t#S256", "bound-to-a-certificate"))),
+                token(c -> c.subject("")),
+                token(c -> c.claim("lob_roles", List.of("adm\u0131n"))));               // a dotless i: never ADMIN
         for (String token : refused) {
             assertThat(order(token, null)).as(token).hasStatus(HttpStatus.UNAUTHORIZED);
         }
         for (String token : refused) {
             assertThat(output.getAll()).doesNotContain(token);
         }
+        MvcTestResult injected = order(token(c -> c.claim("lob_member", "a\",error=\"x")), null);
+        assertThat(injected).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(String.join(" ", injected.getResponse().getHeaders(HttpHeaders.WWW_AUTHENTICATE)))
+                .as("a claim's value is never echoed into the challenge").doesNotContain("error=\"x");
+        assertThat(output.getAll()).as("a refused token is audited, without its value")
+                .contains("authentication failed for user '(bearer token)'");
+    }
+
+    @Test
+    void unknownKeyIdsCannotMakeTheVenueFetchTheKeysAgainAndAgain() {
+        assertThat(order(token(c -> { }), null)).hasStatus(HttpStatus.CREATED);
+        int before = FETCHES.get();
+        for (int i = 0; i < 20; i++) {
+            assertThat(order(token(OTHER_KEY, "unknown-" + i, JOSEObjectType.JWT, c -> { }), null))
+                    .hasStatus(HttpStatus.UNAUTHORIZED);
+        }
+        assertThat(FETCHES.get() - before).as("at most one fetch in 30 s, whatever the tokens name")
+                .isLessThanOrEqualTo(1);
     }
 
     private static String hmac() throws Exception {

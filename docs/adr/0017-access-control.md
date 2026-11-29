@@ -124,8 +124,12 @@ it accepts a JWT the provider signed, after checking its signature against the p
 issuer, its audience and its expiry, and turns its roles and member claims into the same authorities a configured
 user has (AC-014), so authorisation and member binding are one code path for both. Only asymmetric signatures are
 accepted: the venue holds no secret that could mint a token. The audience is required, or a token the provider
-issued for any other service would open the venue. Discovery is deferred to the first token, so a venue starts
-while its provider is down; it then refuses tokens, and Basic users still work. Tokens are not refreshed or
+issued for any other service would open the venue. The key set's address is configured, not discovered, and its
+keys are cached, refreshed ahead of expiry, fetched at most once in 30 seconds and kept through an outage, with a
+2-second limit on a fetch: an unauthenticated caller with tokens naming unknown keys, or a provider slow or down,
+cannot make the venue wait on the provider. The venue starts while its provider is down; tokens are then refused at
+once, and Basic users still work. Spring Security's own checks (token type, certificate-bound tokens) are kept
+beside the venue's. Tokens are not refreshed or
 revoked by the venue: their lifetime, set by the provider, is how long a stolen one is good for.
 
 ### 10. Not here
