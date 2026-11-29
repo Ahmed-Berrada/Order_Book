@@ -335,4 +335,104 @@ class MatchingServiceTest {
                 List.of(AAPL), OPTIONS, () -> 1L, 10, CommandObserver.NONE, IngressLimits.NONE, java.util.Map.of(),
                 java.util.Map.of(7L, java.util.Set.of("TSLA")))).withMessageContaining("not listed (RK-007)");
     }
+
+    private MatchingService withCreditLimit(Path data, AtomicLong now, IngressLimits limits) throws IOException {
+        return MatchingService.start(data, List.of(AAPL, MSFT), OPTIONS, now::get, 10_000, CommandObserver.NONE,
+                limits, java.util.Map.of(), java.util.Map.of(), java.util.Map.of(7L, new BigDecimal("10.00")));
+    }
+
+    private static long orderId(EventBatch batch) {
+        return batch.events().stream().filter(e -> e instanceof OrderAccepted)
+                .map(e -> ((OrderAccepted) e).orderId()).findFirst().orElseThrow();
+    }
+
+    @Test
+    @Rulebook("RK-008")
+    void aMemberCannotPutMoreThanItsCreditLimitAtStakeAcrossTheVenue() throws IOException {
+        AtomicLong now = new AtomicLong(1_000_000);
+        long resting;
+        try (MatchingService service = withCreditLimit(directory, now, IngressLimits.NONE)) {
+            resting = orderId(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 6), 7, null).join());
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 5), 7, null), Reason.CREDIT_LIMIT);
+            orderId(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 4), 7, null).join());
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("10.00");
+            assertRefused(service.submit("AAPL", new MarketOrder(Side.SELL, 1), 7, null), Reason.CREDIT_LIMIT);
+            assertRefused(service.submit("AAPL", new io.github.ahmedberrada.lob.core.ReplaceOrder(resting, 100, 7), 7,
+                    null), Reason.CREDIT_LIMIT);
+            assertThat(service.submit("AAPL", new LimitOrder(Side.BUY, 100_000, 1_000), 8, null).join().events())
+                    .as("a member with no limit").isNotEmpty();
+            assertThat(service.creditExposure(8)).isNull();
+        }
+        try (MatchingService service = withCreditLimit(directory, now, IngressLimits.NONE)) {
+            assertThat(service.creditExposure(7)).as("recovered").isEqualByComparingTo("10.00");
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.BUY, 1, 1), 7, null), Reason.CREDIT_LIMIT);
+            service.submit("AAPL", new CancelOrder(resting), 7, null).join();
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("4.00");
+            service.submit("MSFT", new LimitOrder(Side.SELL, 100, 3), 8, null).join();
+            assertThat(service.creditExposure(7)).as("3 bought at 1.00, 1 still open").isEqualByComparingTo("4.00");
+            service.submit("MSFT", new LimitOrder(Side.BUY, 100, 3), 8, null).join();
+            assertThat(service.submit("MSFT", new MarketOrder(Side.SELL, 3), 7, null).join().events())
+                    .as("reckoned at the last trade price now: 3.00 more").isNotEmpty();
+            assertThat(service.creditExposure(7)).as("the position closed, 1 still open")
+                    .isEqualByComparingTo("1.00");
+        }
+    }
+
+    @Test
+    @Rulebook("RK-008")
+    void anOrderRefusedByTheThrottlesGivesItsReservationBack() throws IOException {
+        AtomicLong now = new AtomicLong(1_000_000);
+        try (MatchingService service = withCreditLimit(directory, now, new IngressLimits(1, 0, 0))) {
+            service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, null).join();
+            assertRefused(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, null), Reason.THROTTLED);
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("1.00");
+        }
+    }
+
+    @Test
+    @Rulebook("RK-008")
+    void concurrentOrdersOnSeveralInstrumentsNeverTakeAMemberOverItsLimit() throws Exception {
+        try (MatchingService service = withCreditLimit(directory, new AtomicLong(1), IngressLimits.NONE)) {
+            List<CompletableFuture<EventBatch>> results = new CopyOnWriteArrayList<>();
+            List<Thread> threads = new ArrayList<>();
+            for (int t = 0; t < 8; t++) {
+                String symbol = t % 2 == 0 ? "AAPL" : "MSFT";
+                threads.add(Thread.ofPlatform().start(() -> {
+                    for (int i = 0; i < 50; i++) {
+                        results.add(service.submit(symbol, new LimitOrder(Side.BUY, 50, 1), 7, null));
+                    }
+                }));
+            }
+            for (Thread thread : threads) {
+                thread.join();
+            }
+            long accepted = results.stream().filter(f -> {
+                try {
+                    f.join();
+                    return true;
+                } catch (CompletionException e) {
+                    assertThat(e.getCause()).isInstanceOfSatisfying(RequestRefusedException.class,
+                            r -> assertThat(r.reason()).isEqualTo(Reason.CREDIT_LIMIT));
+                    return false;
+                }
+            }).count();
+            assertThat(accepted).as("0.50 each against 10.00").isBetween(1L, 20L);
+            assertThat(service.creditExposure(7)).isEqualByComparingTo(new BigDecimal("0.50").multiply(
+                    BigDecimal.valueOf(accepted)));
+        }
+    }
+
+    @Test
+    @Rulebook("RK-008")
+    void aSellIsReckonedAtTheBestBidItWouldTradeAt() throws IOException {
+        try (MatchingService service = withCreditLimit(directory, new AtomicLong(1), IngressLimits.NONE)) {
+            service.submit("AAPL", new LimitOrder(Side.BUY, 100, 10), 8, null).join();
+            service.submit("MSFT", new LimitOrder(Side.BUY, 100, 10), 8, null).join();
+            assertThat(service.submit("AAPL", new LimitOrder(Side.SELL, 1, 10), 7, null).join().events())
+                    .as("10.00 at the bid, though priced at 0.01").isNotEmpty();
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.SELL, 1, 10), 7, null), Reason.CREDIT_LIMIT);
+            assertRefused(service.submit("MSFT", new MarketOrder(Side.SELL, 1), 7, null), Reason.CREDIT_LIMIT);
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("10.00");
+        }
+    }
 }

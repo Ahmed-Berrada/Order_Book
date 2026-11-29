@@ -91,3 +91,36 @@ always take out what it has in the market. Unlike a suspension (RK-004), the res
 configuration, not an operator's action: it leaves the member's open orders in place, and lifting it is a change of
 configuration and a restart.
 
+**RK-008: Credit limit.** A configured member may have a credit limit across the venue
+(`lob.members[i].credit-limit`, in the venue's currency; `0` or left out, none). What the member has at stake is,
+summed over every instrument: each open order at its price times its open quantity, each parked stop at the higher
+of its limit and stop prices times its quantity, both sides counted, and its net position, bought or sold, at the
+instrument's last trade price. A new order, stop order or replace is refused with `CREDIT_LIMIT` before it reaches
+the instrument, so it is neither journaled nor counted by the throttles, if what it could add, at the instrument's
+prices when it is checked, would take the member over its limit:
+- a buy limit order counts at its price, since it trades at that price or lower;
+- a sell limit order, and a replace, count at their price or the best bid, whichever is higher, since a sell trades
+  at the bids and its position then counts at the trade price;
+- a stop order counts at the higher of its limit and stop prices;
+- a market order counts at the best opposite price or the last trade price, whichever is higher, or before either
+  at the instrument's maximum price.
+
+Cancels and mass cancels are never refused.
+
+Each instrument reports, on its own thread after every command, what each limited member has at stake there; an
+order sets aside what it could add when it is checked, and gives it back once its instrument has reported its
+outcome. Orders sent to several instruments at once are therefore checked against each other; at worst one is
+refused that would have fitted a moment later, because the order it replaces, or the order just filled, still
+counts until its instrument reports. An order whose outcome is unknown (its instrument halted on a failed write,
+OE-006) keeps what it set aside until the venue restarts.
+
+The check is an entry limit at the prices of the moment, not a margin system. A member can go over its limit, after
+which only orders that fit again are accepted, when prices move after the check:
+- a market order sweeping past the best price;
+- a stop released at worse prices than its own;
+- a call auction uncrossing at a price no order named;
+- any trade, the member's own included, moving the last trade price at which its position counts.
+
+Nothing already in the market is cancelled. Buys and sells count alike, including an order that would close a
+position. A replace counts its new price and quantity in full until its instrument reports; a member at its limit
+reduces an order by cancelling it.

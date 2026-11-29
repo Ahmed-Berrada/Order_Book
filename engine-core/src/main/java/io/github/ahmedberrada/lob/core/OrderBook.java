@@ -92,7 +92,8 @@ public final class OrderBook {
     void rest(Order order) {
         levels(order.side).computeIfAbsent(order.priceTicks, PriceLevel::new).add(order);
         ordersById.put(order.orderId, order);
-        exposures.computeIfAbsent(order.memberId, m -> new Exposure()).add(order.side, order.remainingQuantity);
+        exposures.computeIfAbsent(order.memberId, m -> new Exposure()).add(order.side, order.remainingQuantity,
+                order.priceTicks);
     }
 
     /**
@@ -104,7 +105,7 @@ public final class OrderBook {
         Order maker = level.first();
         boolean replenished = level.fillFirst(quantity);
         Exposure exposure = exposures.get(maker.memberId);
-        exposure.change(maker.side, -quantity);
+        exposure.change(maker.side, -quantity, maker.priceTicks);
         if (maker.remainingQuantity == 0) {
             ordersById.remove(maker.orderId);
             exposure.orders--;
@@ -122,7 +123,7 @@ public final class OrderBook {
 
     /** Reduces a resting order's quantity in place, keeping its place in the queue (OT-006). */
     void reduce(Order order, long newQuantity) {
-        exposures.get(order.memberId).change(order.side, newQuantity - order.remainingQuantity);
+        exposures.get(order.memberId).change(order.side, newQuantity - order.remainingQuantity, order.priceTicks);
         levels(order.side).get(order.priceTicks).reduce(order, newQuantity);
     }
 
@@ -227,7 +228,7 @@ public final class OrderBook {
         if (order == null) {
             return null;
         }
-        exposures.get(order.memberId).remove(order.side, order.remainingQuantity);
+        exposures.get(order.memberId).remove(order.side, order.remainingQuantity, order.priceTicks);
         NavigableMap<Long, PriceLevel> side = levels(order.side);
         PriceLevel level = side.get(order.priceTicks);
         level.remove(order);
