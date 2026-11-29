@@ -58,3 +58,9 @@ until the member's trades bring the ratio back under the limit, or at most until
 still accepted and counted. A command that the instrument refuses before queueing it (OE-005 to OE-007) is
 not counted by either rule. `0` means no limit. The counts are kept in memory: a restart of the venue starts
 them again from zero.
+
+**OE-010: A member's own throttles.** The limits of OE-008 and OE-009 are the venue's (`lob.throttle`), and a
+configured member may have its own (`lob.members[i].throttle`): each value given replaces the venue's for that
+member, `0` meaning no limit, and a value left out is the venue's. A market maker can so be allowed a higher
+message rate than other members, or no order-to-trade limit, without raising the limits for everyone. Trades
+are counted whenever any member has an order-to-trade limit.

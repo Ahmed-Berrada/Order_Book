@@ -73,6 +73,16 @@ public final class MatchingService implements AutoCloseable {
     public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
             JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
             IngressLimits limits) throws IOException {
+        return start(dataDirectory, instruments, options, timeSource, queueCapacity, observer, limits, Map.of());
+    }
+
+    /**
+     * Like {@link #start(Path, List, JournalOptions, TimeSource, int, CommandObserver, IngressLimits)}, some members
+     * with limits of their own (OE-010).
+     */
+    public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
+            JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
+            IngressLimits limits, Map<Long, IngressLimits> memberLimits) throws IOException {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         Objects.requireNonNull(observer, "observer");
         Objects.requireNonNull(limits, "limits");
@@ -88,7 +98,7 @@ public final class MatchingService implements AutoCloseable {
         Map<String, SymbolWorker> workers = new LinkedHashMap<>();
         Map<String, RecoveryReport> recoveries = new LinkedHashMap<>();
         List<EventListener> listeners = new CopyOnWriteArrayList<>();
-        Throttles throttles = new Throttles(limits, timeSource);
+        Throttles throttles = new Throttles(limits, memberLimits, timeSource);
         listeners.add(throttles);                   // counts trades for OE-009, after they are durable
         try {
             for (InstrumentConfig config : bySymbol.values()) {

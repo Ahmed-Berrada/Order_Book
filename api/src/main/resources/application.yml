@@ -78,6 +78,10 @@ lob:
   #       price-collar-bps: 500
   #       max-open-orders: 500
   #       max-net-position: 50000
+  #     # Its own throttles, value by value over lob.throttle (OE-010); 0 means no limit.
+  #     throttle:
+  #       messages-per-second: 5000
+  #       max-order-to-trade-ratio: 0
 
 # Operations (docs/operations/observability.md). Health is open (status only); metrics need the READ role.
 management:
