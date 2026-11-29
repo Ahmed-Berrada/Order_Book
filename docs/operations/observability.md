@@ -28,6 +28,7 @@ suffixed).
 | `lob_rejections_total` | counter | Orders and replaces the engine rejected (`OrderRejected`, `ReplaceRejected`): a member's risk limit, a price off the tick grid, a phase that does not allow the order |
 | `lob_volatility_interruptions_total` | counter | Interruptions by the volatility band (VI-003) |
 | `lob_queue_depth` | gauge | Commands waiting for the instrument's thread |
+| `lob_reports_pending` | gauge | Commands processed and flushed, waiting on the publisher thread for their reports and acknowledgements (ADR-0026); with `lob_queue_depth`, at most twice the queue capacity |
 | `lob_queue_capacity` | gauge | Commands the queue holds before it refuses with `OVERLOADED` (OE-005) |
 | `lob_journal_flushes_total` | counter | Device flushes of the command journal: one per command with `fsync: EVERY_COMMAND`, one per group of waiting commands with `GROUP` (ADR-0020), none with `OS`. Commands per flush is the group size |
 | `lob_journal_flush_duration_seconds` | histogram | Time of one device flush of a group of commands (`GROUP`): the device's latency, which bounds the instrument's throughput |

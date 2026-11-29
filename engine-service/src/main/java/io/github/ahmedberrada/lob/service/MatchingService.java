@@ -194,6 +194,12 @@ public final class MatchingService implements AutoCloseable {
         return worker == null ? 0 : worker.queueDepth();
     }
 
+    /** Commands of an instrument processed but not yet reported and acknowledged (ADR-0026); 0 for an unknown one. */
+    public int pendingReports(String symbol) {
+        SymbolWorker worker = workers.get(symbol);
+        return worker == null ? 0 : worker.pendingReports();
+    }
+
     /** How many commands an instrument's queue holds before it refuses with {@code OVERLOADED}. */
     public int queueCapacity(String symbol) {
         SymbolWorker worker = workers.get(symbol);
