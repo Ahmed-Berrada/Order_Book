@@ -35,8 +35,9 @@ class CreditLimitsTest {
     void eachOrderIsReckonedAtWhatItCouldPutAtStake() {
         assertThat(reserved(new LimitOrder(Side.BUY, 100, 3))).isEqualByComparingTo("3.00");
         assertThat(reserved(new ReplaceOrder(1, 200, 2))).isEqualByComparingTo("4.00");
-        assertThat(reserved(new StopOrder(Side.SELL, 300, 250, 2))).as("at its limit").isEqualByComparingTo("5.00");
-        assertThat(reserved(new StopOrder(Side.SELL, 300, 2))).as("at its stop").isEqualByComparingTo("6.00");
+        assertThat(reserved(new StopOrder(Side.BUY, 300, 350, 2))).as("at its limit").isEqualByComparingTo("7.00");
+        assertThat(reserved(new StopOrder(Side.SELL, 300, 250, 2))).as("at its stop").isEqualByComparingTo("6.00");
+        assertThat(reserved(new StopOrder(Side.SELL, 300, 2))).as("a stop-market").isEqualByComparingTo("6.00");
         assertThat(reserved(new CancelOrder(1))).as("a cancel adds nothing").isZero();
         assertThat(reserved(new LimitOrder(Side.BUY, 0, 3))).as("for the engine to reject").isZero();
         assertThat(reserved(new LimitOrder(Side.BUY, 100, -3))).as("for the engine to reject").isZero();
@@ -69,6 +70,20 @@ class CreditLimitsTest {
                 .as("past the range").isInstanceOf(RequestRefusedException.class);
         assertThatThrownBy(() -> credit.reserve("AAPL", new LimitOrder(Side.BUY, 1L << 32, 1L << 31), 7))
                 .as("onto the sign bit").isInstanceOf(RequestRefusedException.class);
+    }
+
+    @Test
+    @Rulebook("RK-008")
+    void onlyAKnownOutcomeGivesTheReservationBack() {
+        RequestRefusedException refused = new RequestRefusedException(Reason.HALTED, "AAPL");
+        java.io.UncheckedIOException unknown = new java.io.UncheckedIOException(new java.io.IOException("disk"));
+        assertThat(CreditLimits.knownOutcome(null)).isTrue();
+        assertThat(CreditLimits.knownOutcome(refused)).isTrue();
+        assertThat(CreditLimits.knownOutcome(new java.util.concurrent.CompletionException(refused))).isTrue();
+        assertThat(CreditLimits.knownOutcome(unknown)).isFalse();
+        assertThat(CreditLimits.knownOutcome(new java.util.concurrent.CompletionException(unknown))).isFalse();
+        assertThat(CreditLimits.knownOutcome(new java.util.concurrent.CompletionException("no cause", null)) )
+                .isFalse();
     }
 
     @Test

@@ -4,6 +4,7 @@ import io.github.ahmedberrada.lob.core.Command;
 import io.github.ahmedberrada.lob.core.LimitOrder;
 import io.github.ahmedberrada.lob.core.MarketOrder;
 import io.github.ahmedberrada.lob.core.ReplaceOrder;
+import io.github.ahmedberrada.lob.core.Side;
 import io.github.ahmedberrada.lob.core.StopOrder;
 import io.github.ahmedberrada.lob.journal.JournaledEngine;
 import io.github.ahmedberrada.lob.service.RequestRefusedException.Reason;
@@ -65,7 +66,14 @@ final class CreditLimits {
 
     private final Map<Long, Account> accounts;
     private final Map<String, InstrumentConfig> instruments;
-    private final Map<String, Long> lastTradeTicks = new ConcurrentHashMap<>();
+    /** Each instrument's prices as of its last report: what an order is reckoned at. */
+    private final Map<String, Prices> prices = new ConcurrentHashMap<>();
+    /** What each instrument last reported for each member, read and written by that instrument's thread only. */
+    private final Map<String, Map<Long, Long>> reportedTicks = new ConcurrentHashMap<>();
+
+    /** An instrument's last trade price, best bid and best ask, in ticks; 0 for none. */
+    private record Prices(long lastTrade, long bestBid, long bestAsk) {
+    }
 
     /**
      * @param limits      each limited member's credit limit, in the instruments' currency (positive)
@@ -105,16 +113,41 @@ final class CreditLimits {
         return new Reservation(memberId, amount);
     }
 
+    /**
+     * Whether a command's outcome is known, so that its reservation may go: it was processed (and its instrument has
+     * reported), or refused before it was. An unknown outcome, a failed write, keeps it: the command may be in the
+     * journal, and its instrument has halted and reports no more.
+     */
+    static boolean knownOutcome(Throwable failure) {
+        Throwable cause = failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        return cause == null || cause instanceof RequestRefusedException;
+    }
+
     void release(Reservation reservation) {
         if (reservation.amount().signum() != 0) {
             accounts.get(reservation.memberId()).release(reservation.amount());
         }
     }
 
-    /** On the instrument's thread, after each command: what each limited member now has at stake there. */
+    /**
+     * On the instrument's thread, after each command: what each limited member now has at stake there. Only what
+     * changed reaches the members' accounts.
+     */
     void report(String symbol, JournaledEngine engine) {
-        lastTradeTicks.put(symbol, engine.lastTradePriceTicks());
-        accounts.forEach((member, account) -> account.report(symbol, currency(symbol, engine.exposureTicks(member))));
+        Prices now = new Prices(engine.lastTradePriceTicks(), engine.book().bestBid().orElse(0),
+                engine.book().bestAsk().orElse(0));
+        if (!now.equals(prices.get(symbol))) {
+            prices.put(symbol, now);
+        }
+        Map<Long, Long> reported = reportedTicks.computeIfAbsent(symbol, s -> new HashMap<>());
+        accounts.forEach((member, account) -> {
+            long ticks = engine.exposureTicks(member);
+            Long before = reported.put(member, ticks);
+            if (before == null || before != ticks) {
+                account.report(symbol, currency(symbol, ticks));
+            }
+        });
     }
 
     /** A member's exposure now, reservations included, or {@code null} if it has no limit. */
@@ -124,19 +157,24 @@ final class CreditLimits {
     }
 
     /**
-     * The most a command could put at stake, in ticks times lots: a limit order or a replace at its price, a stop at
-     * its limit or else its stop price, a market order at the last trade price, or before any trade the instrument's
-     * highest price; 0 for a command that adds none (a cancel, a mass cancel).
+     * What a command could put at stake, in ticks times lots, at the prices the instrument last reported. A buy is
+     * reckoned at its price: it trades at that or lower. A sell is reckoned at its price or the best bid if higher:
+     * it trades at the bids, and its position then counts at the trade price. A replace, whose side the service does
+     * not know, is reckoned as a sell. A stop counts at its limit or its stop price, whichever is higher. A market
+     * order counts at the best opposite price or the last trade price, whichever is higher, or before either the
+     * instrument's highest price. A cancel or a mass cancel adds nothing.
      */
     private long notionalTicks(String symbol, Command command) {
+        Prices at = prices.getOrDefault(symbol, new Prices(0, 0, 0));
         return switch (command) {
-            case LimitOrder order -> times(order.priceTicks(), order.quantity());
-            case ReplaceOrder replace -> times(replace.priceTicks(), replace.quantity());
-            case StopOrder stop -> times(stop.limitPriceTicks() != 0 ? stop.limitPriceTicks() : stop.stopPriceTicks(),
-                    stop.quantity());
+            case LimitOrder order -> times(order.side() == Side.BUY ? order.priceTicks()
+                    : Math.max(order.priceTicks(), at.bestBid()), order.quantity());
+            case ReplaceOrder replace -> times(Math.max(replace.priceTicks(), at.bestBid()), replace.quantity());
+            case StopOrder stop -> times(Math.max(stop.limitPriceTicks(), stop.stopPriceTicks()), stop.quantity());
             case MarketOrder market -> {
-                long last = lastTradeTicks.getOrDefault(symbol, 0L);
-                yield times(last != 0 ? last : instruments.get(symbol).instrument().maxPriceTicks(), market.quantity());
+                long price = Math.max(at.lastTrade(), market.side() == Side.BUY ? at.bestAsk() : at.bestBid());
+                yield times(price != 0 ? price : instruments.get(symbol).instrument().maxPriceTicks(),
+                        market.quantity());
             }
             default -> 0;
         };

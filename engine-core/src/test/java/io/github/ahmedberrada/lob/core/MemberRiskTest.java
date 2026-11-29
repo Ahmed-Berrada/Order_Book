@@ -348,13 +348,13 @@ class MemberRiskTest {
         assertThat(engine.exposureTicks(2)).as("3 sold: a short position counts alike").isEqualTo(300);
         engine.process(new StopOrder(SELL, 90, 85, 1), 1);
         engine.process(new StopOrder(SELL, 80, 1), 1);
-        assertThat(engine.exposureTicks(1)).as("a stop at its limit, a stop-market at its stop").isEqualTo(665);
+        assertThat(engine.exposureTicks(1)).as("a stop at the higher of its limit and stop").isEqualTo(670);
         engine.process(new ReplaceOrder(resting, 100, 1), 1);
-        assertThat(engine.exposureTicks(1)).as("reduced to 1").isEqualTo(565);
+        assertThat(engine.exposureTicks(1)).as("reduced to 1").isEqualTo(570);
         engine.process(new CancelOrder(resting), 1);
-        assertThat(engine.exposureTicks(1)).isEqualTo(465);
+        assertThat(engine.exposureTicks(1)).isEqualTo(470);
         MatchingEngine restored = MatchingEngine.restore(engine.snapshot());
-        assertThat(restored.exposureTicks(1)).as("rebuilt from a snapshot").isEqualTo(465);
+        assertThat(restored.exposureTicks(1)).as("rebuilt from a snapshot").isEqualTo(470);
         assertThat(restored.exposureTicks(9)).isZero();
     }
 
