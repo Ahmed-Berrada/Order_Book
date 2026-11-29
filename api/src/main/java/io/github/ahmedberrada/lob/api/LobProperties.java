@@ -236,7 +236,19 @@ public record LobProperties(
      */
     public record MemberProperties(
             @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
-            @Valid LimitProperties limits, @Valid MemberThrottleProperties throttle) {
+            @Valid LimitProperties limits, @Valid MemberThrottleProperties throttle,
+            @DefaultValue List<String> restrictedInstruments) {
+    }
+
+    /** For each member restricted from some instruments, their symbols (RK-007). */
+    java.util.Map<Long, java.util.Set<String>> restrictedInstruments() {
+        java.util.Map<Long, java.util.Set<String>> restricted = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            if (!member.restrictedInstruments().isEmpty()) {
+                restricted.put(member.id(), java.util.Set.copyOf(member.restrictedInstruments()));
+            }
+        }
+        return java.util.Map.copyOf(restricted);
     }
 
     /**
