@@ -53,6 +53,23 @@ class LobPropertiesTest {
     }
 
     @Test
+    @io.github.ahmedberrada.lob.core.Rulebook("OE-010")
+    void aMembersThrottlesReplaceTheVenuesValueByValue() {
+        runner.withPropertyValues(VALID).withPropertyValues("lob.throttle.messages-per-second=10",
+                "lob.members[0].id=1", "lob.members[0].name=Maker", "lob.members[0].throttle.messages-per-second=500",
+                "lob.members[0].throttle.max-order-to-trade-ratio=0", "lob.members[1].id=2", "lob.members[1].name=Plain",
+                "lob.members[2].id=3", "lob.members[2].name=Patient", "lob.members[2].throttle.order-to-trade-minimum=50")
+                .run(context -> {
+                    var limits = context.getBean(LobProperties.class).memberThrottles();
+                    assertThat(limits).containsOnlyKeys(1L, 3L);
+                    assertThat(limits.get(3L)).isEqualTo(new io.github.ahmedberrada.lob.service.IngressLimits(
+                            10, 1000, 50));
+                    assertThat(limits.get(1L)).isEqualTo(new io.github.ahmedberrada.lob.service.IngressLimits(
+                            500, 0, 1000));                       // the minimum left out: the venue's
+                });
+    }
+
+    @Test
     void readsTheSelfTradeMode() {
         runner.withPropertyValues(VALID).withPropertyValues("lob.fix.self-trade-mode=CANCEL_BOTH").run(context ->
                 assertThat(context.getBean(LobProperties.class).fix().selfTradeMode()).isEqualTo(SelfTradeMode.CANCEL_BOTH));
