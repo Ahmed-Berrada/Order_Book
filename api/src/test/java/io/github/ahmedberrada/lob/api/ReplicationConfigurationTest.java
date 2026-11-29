@@ -82,5 +82,7 @@ class ReplicationConfigurationTest {
         assertThat(new LobProperties.ReplicationTlsProperties(false, null, null, "PKCS12", null, null, "PKCS12")
                 .toTls()).isNull();
         assertThat(incomplete.toString()).doesNotContain("x]");
+        assertThatThrownBy(new LobProperties.ReplicationTlsProperties(false, directory, null, "PKCS12", null, null,
+                "PKCS12")::toTls).as("stores, but not enabled").hasMessageContaining("not enabled");
     }
 }

@@ -61,6 +61,8 @@ public final class ReplicaServer implements Closeable {
     private final byte[] secret;
     private final ServerSocket server;
     private final DirectoryLock rootLock;
+    /** TLS for each connection, or null for none (RS-017). */
+    private final javax.net.ssl.SSLContext tls;
     private final Thread acceptor;
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
     private final Map<String, Holder> holders = new ConcurrentHashMap<>();
@@ -72,7 +74,9 @@ public final class ReplicaServer implements Closeable {
     private record Holder(Socket socket, long term) {
     }
 
-    private ReplicaServer(Path root, byte[] secret, ServerSocket server, DirectoryLock rootLock) {
+    private ReplicaServer(Path root, byte[] secret, ServerSocket server, DirectoryLock rootLock,
+            javax.net.ssl.SSLContext tls) {
+        this.tls = tls;
         this.root = root;
         this.secret = secret.clone();
         this.server = server;
@@ -95,17 +99,11 @@ public final class ReplicaServer implements Closeable {
         Path absolute = root.toAbsolutePath().normalize();
         DirectoryLock rootLock = DirectoryLock.acquire(absolute);
         try {
-            ServerSocket server;
-            if (tls == null) {
-                server = new ServerSocket(port, 50, InetAddress.getByName(bindAddress));
-            } else {
-                javax.net.ssl.SSLContext context = tls.context();
-                javax.net.ssl.SSLServerSocket secure = (javax.net.ssl.SSLServerSocket) context.getServerSocketFactory()
-                        .createServerSocket(port, 50, InetAddress.getByName(bindAddress));
-                secure.setSSLParameters(ReplicationTls.parameters(context, false));
-                server = secure;                           // the handshake runs in the connection's thread
-            }
-            return new ReplicaServer(absolute, secret, server, rootLock);
+            // Plain sockets, TLS layered on each in its own thread: closing the plain one ends a connection at once,
+            // even one whose TLS layer is blocked writing to a peer that does not read.
+            javax.net.ssl.SSLContext context = tls == null ? null : tls.context();
+            ServerSocket server = new ServerSocket(port, 50, InetAddress.getByName(bindAddress));
+            return new ReplicaServer(absolute, secret, server, rootLock, context);
         } catch (IOException | RuntimeException e) {
             rootLock.close();
             throw e;
@@ -143,7 +141,15 @@ public final class ReplicaServer implements Closeable {
 
     private void serve(Socket socket) {
         try {
-            serve(socket, ReplicationLink.asStandby(socket));
+            Socket channel = socket;
+            if (tls != null) {                             // RS-017: the handshake runs under the 10 s deadline
+                javax.net.ssl.SSLSocket secure = (javax.net.ssl.SSLSocket) tls.getSocketFactory()
+                        .createSocket(socket, null, true);
+                secure.setUseClientMode(false);
+                secure.setSSLParameters(ReplicationTls.parameters(secure.getSSLParameters(), false));
+                channel = secure;
+            }
+            serve(socket, ReplicationLink.asStandby(channel));
         } catch (IOException | RuntimeException e) {
             // a broken, refused or replaced connection: the primary sees it and halts or reconnects
         } finally {

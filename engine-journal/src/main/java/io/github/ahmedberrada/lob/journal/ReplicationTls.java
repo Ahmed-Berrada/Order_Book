@@ -51,9 +51,19 @@ public record ReplicationTls(Path keyStore, String keyStorePassword, String keyS
                 throw new IllegalArgumentException("unknown replication TLS setting: " + key);
             }
         }
-        return new ReplicationTls(path(properties, "key-store"), required(properties, "key-store-password"),
-                properties.getProperty("key-store-type", "PKCS12"), path(properties, "trust-store"),
-                required(properties, "trust-store-password"), properties.getProperty("trust-store-type", "PKCS12"));
+        return new ReplicationTls(path(properties, "key-store"), password(properties, "key-store-password"),
+                properties.getProperty("key-store-type", "PKCS12").strip(), path(properties, "trust-store"),
+                password(properties, "trust-store-password"),
+                properties.getProperty("trust-store-type", "PKCS12").strip());
+    }
+
+    /** A password as written: only the line's end is not part of it. */
+    private static String password(Properties properties, String key) {
+        String value = properties.getProperty(key);
+        if (value == null) {
+            throw new IllegalArgumentException("replication TLS setting missing: " + key);
+        }
+        return value;
     }
 
     private static Path path(Properties properties, String key) {
@@ -83,9 +93,11 @@ public record ReplicationTls(Path keyStore, String keyStorePassword, String keyS
         }
     }
 
-    /** TLS 1.2 or 1.3; for the primary, the standby's certificate must name the host connected to. */
-    static SSLParameters parameters(SSLContext context, boolean primary) {
-        SSLParameters parameters = context.getDefaultSSLParameters();
+    /**
+     * The socket's own parameters (its side's cipher suites, as {@code jdk.tls.*.cipherSuites} set them), restricted
+     * to TLS 1.2 or 1.3; for the primary, the standby's certificate must name the host connected to.
+     */
+    static SSLParameters parameters(SSLParameters parameters, boolean primary) {
         parameters.setProtocols(PROTOCOLS);
         if (primary) {
             parameters.setEndpointIdentificationAlgorithm("HTTPS");

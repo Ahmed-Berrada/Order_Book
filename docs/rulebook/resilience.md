@@ -127,5 +127,7 @@ link runs over TLS 1.2 or 1.3, mutual: the standby accepts only a primary whose 
 store, and the primary accepts only a standby whose certificate chains to its own and names the host it connected
 to. The shared secret and the per-message authentication (RS-014) still apply inside it. A venue whose standby is
 beyond loopback refuses to start with the link in clear, unless `lob.replication.allow-clear-text=true` states that
-the network carrying it is already encrypted.
+the network carrying it is already encrypted; and it checks again at every connection, on the address it actually
+reached, so a name that resolved to loopback at start-up cannot later take the link elsewhere in clear. TLS store
+settings without `lob.replication.tls.enabled=true` stop the venue at start-up rather than being ignored.
 

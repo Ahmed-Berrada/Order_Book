@@ -128,4 +128,59 @@ class ReplicationTlsTest {
         assertThat(new ReplicationTarget("h", 1, SECRET, Duration.ofSeconds(1), loaded).toString())
                 .contains("tls=true").doesNotContain(PASSWORD);
     }
+
+    @Test
+    void aPrimaryWithNoCertificateIsRefused() throws Exception {
+        standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, SECRET, tls(standbyKey, trustPrimary));
+        assertThatThrownBy(() -> primary(tls(TestCertificates.emptyKeyStore(keys), trustStandby)))
+                .isInstanceOf(IOException.class);
+    }
+
+    @Test
+    void aClearLinkIsRefusedToAStandbyReachedBeyondLoopbackWhateverItsNameResolvedToBefore() throws Exception {
+        java.net.InetAddress outside = java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())
+                .stream().flatMap(i -> java.util.Collections.list(i.getInetAddresses()).stream())
+                .filter(a -> a instanceof java.net.Inet4Address && !a.isLoopbackAddress()).findFirst().orElse(null);
+        org.junit.jupiter.api.Assumptions.assumeTrue(outside != null, "no non-loopback address on this machine");
+        standby = ReplicaServer.start(standbyRoot, outside.getHostAddress(), 0, SECRET);
+        JournalOptions clear = new JournalOptions(FsyncPolicy.GROUP, 0, null, new ReplicationTarget(
+                outside.getHostAddress(), standby.port(), SECRET, Duration.ofSeconds(5)));
+        assertThatThrownBy(() -> JournaledEngine.open(primaryRoot.resolve(INSTRUMENT.symbol()), INSTRUMENT, clear,
+                new ManualClock(1L))).hasRootCauseMessage("the standby " + outside.getHostAddress() + " is at /"
+                        + outside.getHostAddress() + ", beyond loopback: the link would carry every order in clear "
+                        + "(RS-017)");
+        JournalOptions stated = new JournalOptions(FsyncPolicy.GROUP, 0, null, new ReplicationTarget(
+                outside.getHostAddress(), standby.port(), SECRET, Duration.ofSeconds(5), null, true));
+        try (JournaledEngine engine = JournaledEngine.open(primaryRoot.resolve(INSTRUMENT.symbol()), INSTRUMENT,
+                stated, new ManualClock(1L))) {
+            assertThat(engine.recovery().lastCommandSequence()).as("clear, as stated").isZero();
+        }
+    }
+
+    @Test
+    void theStandbyClosesAtOnceEvenWhileATlsPeerStopsReading() throws Exception {
+        standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, SECRET, tls(standbyKey, trustPrimary));
+        javax.net.ssl.SSLContext context = tls(primaryKey, trustStandby).context();
+        javax.net.ssl.SSLSocket socket = (javax.net.ssl.SSLSocket) context.getSocketFactory()
+                .createSocket("127.0.0.1", standby.port());
+        socket.setSSLParameters(ReplicationTls.parameters(socket.getSSLParameters(), true));
+        ReplicationLink link = ReplicationLink.asPrimary(socket, SECRET, INSTRUMENT.symbol(), 1);
+        assertThat(link.receive().type()).isEqualTo(Replication.WELCOME);
+        Thread flood = Thread.ofPlatform().daemon(true).start(() -> {
+            try {
+                byte[] sync = ReplicationLink.body(out -> out.writeLong(0));
+                while (true) {                            // confirmations asked for and never read
+                    link.send(Replication.SYNC, sync);
+                    link.flush();
+                }
+            } catch (IOException e) {
+                // the standby went away
+            }
+        });
+        Thread.sleep(1_500);                                  // the standby's writes back up
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), standby::close);
+        standby = null;
+        socket.close();
+        flood.join(5_000);
+    }
 }
