@@ -181,8 +181,8 @@ An order that is not resting (filled, cancelled or unknown) returns `resting: fa
 ### Members
 
 [Members and risk](../rulebook/members-and-risk.md): an order, a replace or a cancel is entered for the member
-named by the header `X-Member-Id` (a positive number); without it the operator (member `0`) acts, with no
-limits. A member can cancel and replace only its own orders (MB-003): another's order is a `404`. With
+named by the header `X-Member-Id` (a positive number, one of the venue's configured members: another is a `400`,
+AC-015); without it the operator (member `0`) acts, with no limits. A member can cancel and replace only its own orders (MB-003): another's order is a `404`. With
 [authentication](#authentication) on, a `MEMBER` user acts for its own member whatever the header says (naming
 another member is a `403`), and the endpoints below need `ADMIN`.
 

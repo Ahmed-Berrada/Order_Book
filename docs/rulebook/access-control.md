@@ -56,6 +56,11 @@ member. A request above the caller's role is answered `403`.
 `X-Member-Id` header may be omitted, or must name that member; another member is answered `403`. An `ADMIN`
 that names a member acts for it, and without the header acts as the operator (member `0`).
 
+**AC-015: Only the venue's members.** A REST request acts only for a member configured in `lob.members`, or for the
+operator. A `MEMBER` user whose `member-id` is not one of them makes the venue refuse to start; a `MEMBER` token
+naming one is answered `401`; an `X-Member-Id` header naming one is answered `400`, from any caller and with security
+off too. A FIX session acts for the member its CompID is provisioned under, as before (MB-001).
+
 **AC-006: Failures are logged.** A failed authentication is logged with the user name and the source address,
 never with a secret.
 

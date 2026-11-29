@@ -300,6 +300,15 @@ public record LobProperties(
     }
 
     /** The member ID of each FIX session that a configured member owns. */
+    /** The IDs of the venue's configured members: the only members a REST caller can act for (AC-015). */
+    java.util.Set<Long> memberIds() {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (MemberProperties member : members) {
+            ids.add(member.id());
+        }
+        return java.util.Set.copyOf(ids);
+    }
+
     java.util.Map<String, Long> fixMemberIds() {
         java.util.Map<String, Long> ids = new java.util.HashMap<>();
         for (MemberProperties member : members) {
