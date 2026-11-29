@@ -161,7 +161,16 @@ final class ReplicationClient implements AutoCloseable {
             socket.setTcpNoDelay(true);
             socket.connect(new InetSocketAddress(target.host(), target.port()),
                     (int) Math.min(Integer.MAX_VALUE, target.timeout().toMillis()));
-            ReplicationLink opened = ReplicationLink.asPrimary(socket, target.secret(), symbol, term);
+            Socket channel = socket;
+            if (target.tls() != null) {                    // RS-017: encrypted, the standby's certificate checked
+                javax.net.ssl.SSLContext context = target.tls().context();
+                javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) context.getSocketFactory()
+                        .createSocket(socket, target.host(), target.port(), true);
+                tls.setSSLParameters(ReplicationTls.parameters(context, true));
+                tls.startHandshake();                      // under the catch-up deadline: closing socket ends it
+                channel = tls;
+            }
+            ReplicationLink opened = ReplicationLink.asPrimary(channel, target.secret(), symbol, term);
             link = opened;
             ReplicationLink.Message welcome = opened.receive();
             if (welcome.type() != Replication.WELCOME) {

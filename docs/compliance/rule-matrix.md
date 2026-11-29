@@ -6,7 +6,7 @@ of every module's tests. Do not edit by hand: change a rule or a test, then run 
 
 Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 
-**154 rules, 154 in force, 0 draft.**
+**155 rules, 155 in force, 0 draft.**
 
 | Rule | Title | Chapter | Status | Verified by |
 |---|---|---|---|---|
@@ -126,6 +126,7 @@ Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 | `RS-014` | Synchronous replication | [resilience](../rulebook/resilience.md) | in force | ReplicationConfigurationTest, ReplicationProtocolTest, ReplicationTest#aCommandWhoseWriteFailedIsNotSentAndTheInstrumentReopens, ReplicationTest#aSealedJournalIsReplicatedWithItsSealsAndTheirKeyHoldsOnThePromotedStandby and 4 more |
 | `RS-015` | No standby, no acknowledgement | [resilience](../rulebook/resilience.md) | in force | ReplicationConfigurationTest, ReplicationTest#aFailedReplicationIsNeverRetriedByTheStoppedInstance, ReplicationTest#aStandbyTooSlowToConfirmStopsThePrimary, ReplicationTest#withoutItsStandbyThePrimaryAcknowledgesNothingAndStops |
 | `RS-016` | Promotion and fencing | [resilience](../rulebook/resilience.md) | in force | ReplicationProtocolTest, ReplicationTest#aPromotedStandbyFencesTheOldPrimary, ReplicationTest#afterAPromotionAnInstrumentAddedLaterTakesTheVenuesTermAndANewStandbyIsSeededWithIt |
+| `RS-017` | An encrypted link | [resilience](../rulebook/resilience.md) | in force | ReplicationConfigurationTest#aStandbyBeyondLoopbackNeedsTlsOrAnExplicitClearLink, ReplicationTlsTest |
 | `SP-001` | Group and mode | [self-trade-prevention](../rulebook/self-trade-prevention.md) | in force | FixAndRestTest#theConfiguredSelfTradeModeAppliesToFixMembersButNotToRest, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, SelfTradePreventionFixTest#aMembersOrderThatMeetsItsOwnIsCancelledAndAnotherMemberStillTrades, SelfTradePreventionFixTest#ordersFromOtherChannelsHaveNoGroup and 3 more |
 | `SP-002` | Cancel newest | [self-trade-prevention](../rulebook/self-trade-prevention.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, SelfTradePreventionFixTest#aMembersOrderThatMeetsItsOwnIsCancelledAndAnotherMemberStillTrades, SelfTradePreventionTest#cancelNewestStopsAtTheOwnOrderAndKeepsEarlierFills, SelfTradePreventionTest#cancelOldestThenAnEmptyBookIsAnOrdinaryUnfilledMarketRemainder |
 | `SP-003` | Cancel oldest | [self-trade-prevention](../rulebook/self-trade-prevention.md) | in force | BookImageTest#imageAndSubscribersMatchTheEngineAfterEveryCommand, FixAndRestTest#theConfiguredSelfTradeModeAppliesToFixMembersButNotToRest, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, SelfTradePreventionFixTest#cancelOldestReportsTheCancelledRestingOrderToItsOwner and 2 more |
