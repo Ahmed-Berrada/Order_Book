@@ -199,8 +199,11 @@ final class CreditLimits {
         if (priceTicks <= 0 || quantity <= 0) {
             return 0;
         }
-        long product = priceTicks * quantity;
-        return Math.multiplyHigh(priceTicks, quantity) != 0 || product < 0 ? Long.MAX_VALUE : product;
+        try {
+            return Math.multiplyExact(priceTicks, quantity);
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
+        }
     }
 
     private BigDecimal currency(String symbol, long ticks) {
