@@ -78,6 +78,8 @@ lob:
   #       price-collar-bps: 500
   #       max-open-orders: 500
   #       max-net-position: 50000
+  #     # Instruments it may not enter orders in; its cancels are still accepted (RK-007).
+  #     restricted-instruments: [MSFT]
   #     # Its own throttles, value by value over lob.throttle (OE-010); 0 means no limit.
   #     throttle:
   #       messages-per-second: 5000

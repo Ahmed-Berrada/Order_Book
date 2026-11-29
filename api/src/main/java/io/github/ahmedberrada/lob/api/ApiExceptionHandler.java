@@ -40,6 +40,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                     "Too many orders and replaces a second for this member; retry after the delay");
             case ORDER_TO_TRADE_LIMIT -> tooMany(e, "Order-to-trade ratio exceeded",
                     "Too many messages per trade on " + e.symbol() + " today; cancels are still accepted");
+            case RESTRICTED -> problem(HttpStatus.FORBIDDEN, "Instrument restricted",
+                    "This member may not enter orders in " + e.symbol() + "; cancels are still accepted",
+                    e.reason().name());
         };
     }
 

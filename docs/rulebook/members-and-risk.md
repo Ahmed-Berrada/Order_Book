@@ -83,3 +83,11 @@ orders, and with no open orders (`cancelledOrders` is `0`). For member `0`, the 
 member's open orders on that side. It changes nothing else: the member is not suspended (RK-004) and may enter
 orders again at once. Required by RTS 6 art. 12 as a member's own kill functionality.
 
+**RK-007: Restricted instruments.** A configured member may be restricted from some instruments
+(`lob.members[i].restricted-instruments`, symbols of listed instruments, or the venue does not start). Its new
+orders, stop orders and replaces in them are refused with `RESTRICTED` before they reach the instrument, so they
+are neither journaled nor counted by the throttles; its cancels and mass cancels are accepted, so that it can
+always take out what it has in the market. Unlike a suspension (RK-004), the restriction is the venue's standing
+configuration, not an operator's action: it leaves the member's open orders in place, and lifting it is a change of
+configuration and a restart.
+
