@@ -34,7 +34,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * every instrument, including those it never held. A new authenticated connection for an instrument, at the same
  * term or higher, replaces the one it holds: a primary that restarted is not locked out by its own dead connection.
  *
- * <p>Usage: {@code lob-replica <root> <bind-address> <port> <secret-file>}.
+ * <p>Usage: {@code lob-replica <root> <bind-address> <port> <secret-file> [<tls-properties>]}, the TLS file as
+ * {@link ReplicationTls#load} reads it (RS-017).
  */
 public final class ReplicaServer implements Closeable {
 
@@ -81,6 +82,12 @@ public final class ReplicaServer implements Closeable {
 
     /** Starts listening; {@code port} 0 picks a free one ({@link #port()}). */
     public static ReplicaServer start(Path root, String bindAddress, int port, byte[] secret) throws IOException {
+        return start(root, bindAddress, port, secret, null);
+    }
+
+    /** Like {@link #start(Path, String, int, byte[])}, over mutual TLS unless {@code tls} is null (RS-017). */
+    public static ReplicaServer start(Path root, String bindAddress, int port, byte[] secret, ReplicationTls tls)
+            throws IOException {
         if (secret.length < 32) {
             throw new IllegalArgumentException("the replication secret must be at least 32 bytes");
         }
@@ -88,7 +95,16 @@ public final class ReplicaServer implements Closeable {
         Path absolute = root.toAbsolutePath().normalize();
         DirectoryLock rootLock = DirectoryLock.acquire(absolute);
         try {
-            ServerSocket server = new ServerSocket(port, 50, InetAddress.getByName(bindAddress));
+            ServerSocket server;
+            if (tls == null) {
+                server = new ServerSocket(port, 50, InetAddress.getByName(bindAddress));
+            } else {
+                javax.net.ssl.SSLContext context = tls.context();
+                javax.net.ssl.SSLServerSocket secure = (javax.net.ssl.SSLServerSocket) context.getServerSocketFactory()
+                        .createServerSocket(port, 50, InetAddress.getByName(bindAddress));
+                secure.setSSLParameters(ReplicationTls.parameters(context, false));
+                server = secure;                           // the handshake runs in the connection's thread
+            }
             return new ReplicaServer(absolute, secret, server, rootLock);
         } catch (IOException | RuntimeException e) {
             rootLock.close();
@@ -332,13 +348,24 @@ public final class ReplicaServer implements Closeable {
         System.exit(run(args, System.out, System.err));
     }
 
+    /** A standby listening beyond loopback without TLS says so: its link would carry every order in clear (RS-017). */
+    static boolean warnIfClear(String bindAddress, ReplicationTls tls, PrintStream err) throws IOException {
+        if (tls != null || InetAddress.getByName(bindAddress).isLoopbackAddress()) {
+            return false;
+        }
+        err.println("warning: the replication link is not encrypted beyond loopback; give a TLS file (RS-017)");
+        return true;
+    }
+
     static int run(String[] args, PrintStream out, PrintStream err) throws Exception {
-        if (args.length != 4 || !args[2].matches("\\d{1,5}")) {
-            err.println("usage: lob-replica <root> <bind-address> <port> <secret-file>");
+        if (args.length < 4 || args.length > 5 || !args[2].matches("\\d{1,5}")) {
+            err.println("usage: lob-replica <root> <bind-address> <port> <secret-file> [<tls-properties>]");
             return ReplayTool.USAGE;
         }
         byte[] secret = Files.readAllBytes(Path.of(args[3]));
-        try (ReplicaServer server = start(Path.of(args[0]), args[1], Integer.parseInt(args[2]), secret)) {
+        ReplicationTls tls = args.length == 5 ? ReplicationTls.load(Path.of(args[4])) : null;
+        warnIfClear(args[1], tls, err);
+        try (ReplicaServer server = start(Path.of(args[0]), args[1], Integer.parseInt(args[2]), secret, tls)) {
             out.println("standby for " + Path.of(args[0]).toAbsolutePath() + " on " + args[1] + ":" + server.port());
             server.acceptor.join();
         }

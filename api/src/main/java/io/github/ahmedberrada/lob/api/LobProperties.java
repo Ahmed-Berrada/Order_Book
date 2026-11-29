@@ -55,9 +55,21 @@ public record LobProperties(
      *
      * @param secretFile the secret the standby and this venue share to authenticate the link (32 bytes or more)
      * @param timeout    how long to wait for the standby to confirm before the instrument halts (RS-015)
+     * @param tls        mutual TLS for the link (RS-017); required for a standby beyond loopback unless
+     *                   {@code allowClearText}
+     * @param allowClearText replicate in clear to a standby beyond loopback: only over a network already encrypted
      */
     public record ReplicationProperties(String standbyHost, @DefaultValue("9879") int standbyPort, Path secretFile,
-            @DefaultValue("2s") @NotNull Duration timeout) {
+            @DefaultValue("2s") @NotNull Duration timeout, @DefaultValue @Valid ReplicationTlsProperties tls,
+            @DefaultValue("false") boolean allowClearText) {
+
+        private static boolean loopback(String host) {
+            try {
+                return java.net.InetAddress.getByName(host).isLoopbackAddress();
+            } catch (java.net.UnknownHostException e) {
+                return false;                         // unknown here: not loopback, so it needs TLS
+            }
+        }
 
         /** The target these properties configure, or null without a standby. */
         public io.github.ahmedberrada.lob.journal.ReplicationTarget target() {
@@ -67,12 +79,42 @@ public record LobProperties(
             if (secretFile == null) {
                 throw new IllegalStateException("lob.replication.standby-host needs lob.replication.secret-file");
             }
+            io.github.ahmedberrada.lob.journal.ReplicationTls link = tls == null ? null : tls.toTls();
             try {
+                if (link == null && !allowClearText && !loopback(standbyHost)) {
+                    throw new IllegalStateException("lob.replication.standby-host " + standbyHost + " is beyond "
+                            + "loopback: encrypt the link with lob.replication.tls.*, or state that the network is "
+                            + "with lob.replication.allow-clear-text=true (RS-017)");
+                }
                 return new io.github.ahmedberrada.lob.journal.ReplicationTarget(standbyHost, standbyPort,
-                        java.nio.file.Files.readAllBytes(secretFile), timeout);
+                        java.nio.file.Files.readAllBytes(secretFile), timeout, link);
             } catch (java.io.IOException e) {
                 throw new IllegalStateException("cannot read the replication secret: " + e.getMessage(), e);
             }
+        }
+    }
+
+    /** Mutual TLS for the replication link (RS-017): this venue's key, and the CA of the standby's certificate. */
+    public record ReplicationTlsProperties(@DefaultValue("false") boolean enabled, Path keyStore, String keyStorePassword,
+            @DefaultValue("PKCS12") String keyStoreType, Path trustStore, String trustStorePassword,
+            @DefaultValue("PKCS12") String trustStoreType) {
+
+        io.github.ahmedberrada.lob.journal.ReplicationTls toTls() {
+            if (!enabled) {
+                return null;
+            }
+            if (keyStore == null || keyStorePassword == null || trustStore == null || trustStorePassword == null) {
+                throw new IllegalStateException("lob.replication.tls.enabled needs key-store, key-store-password, "
+                        + "trust-store and trust-store-password");
+            }
+            return new io.github.ahmedberrada.lob.journal.ReplicationTls(keyStore, keyStorePassword, keyStoreType,
+                    trustStore, trustStorePassword, trustStoreType);
+        }
+
+        @Override
+        public String toString() {                    // never the passwords
+            return "ReplicationTlsProperties[enabled=" + enabled + ", keyStore=" + keyStore + ", trustStore="
+                    + trustStore + "]";
         }
     }
 

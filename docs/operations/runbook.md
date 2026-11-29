@@ -146,11 +146,17 @@ sealing was just turned on for a venue that already traded: only in that second 
 
 On the standby's machine, with `CP` as for `ReplayTool` in the README and the same secret file as the venue (32 bytes
 or more, e.g. `openssl rand -out replication.secret 48`, mode 0400):
-`java -cp "$CP" io.github.ahmedberrada.lob.journal.ReplicaServer <standby-root> <bind-address> 9879 replication.secret`.
+`java -cp "$CP" io.github.ahmedberrada.lob.journal.ReplicaServer <standby-root> <bind-address> 9879 replication.secret replication-tls.properties`,
+the last file holding `key-store`, `key-store-password`, `trust-store` and `trust-store-password` (PKCS12 by
+default): the standby's key, and the CA of the venue's certificate. Its certificate must name the address the venue
+connects to (`lob.replication.standby-host`), as a DNS name or an IP address.
 On the venue: `lob.replication.standby-host`, `lob.replication.standby-port` (9879), `lob.replication.secret-file`,
-and `lob.replication.timeout` (2 s), how long an acknowledgement waits for the standby before the instrument halts.
+`lob.replication.timeout` (2 s), how long an acknowledgement waits for the standby before the instrument halts, and
+`lob.replication.tls.enabled=true` with `key-store`, `key-store-password`, `trust-store`, `trust-store-password`:
+the venue's key, and the CA of the standby's certificate (RS-017). A standby beyond loopback without TLS stops the
+venue at start-up, unless `lob.replication.allow-clear-text=true` says the network is encrypted already.
 Start the standby first: an instrument whose standby cannot be brought up to date does not open (RS-015). Bind it to
-the private interface only; the link is authenticated, not encrypted.
+the private interface only.
 
 ## Failing over to the standby
 
