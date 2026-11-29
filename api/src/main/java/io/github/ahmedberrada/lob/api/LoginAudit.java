@@ -14,7 +14,10 @@ class LoginAudit {
     /** A failed authentication is logged with the user name and address, never a secret. */
     @EventListener
     void onFailure(AbstractAuthenticationFailureEvent event) {
-        String name = event.getAuthentication().getName();
+        // A bearer token's "name" is the token itself: never logged (AC-014).
+        String name = event.getAuthentication()
+                instanceof org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthenticationToken
+                ? "(bearer token)" : event.getAuthentication().getName();
         String address = event.getAuthentication().getDetails() instanceof WebAuthenticationDetails web
                 ? web.getRemoteAddress() : null;
         LOG.warn("authentication failed for user '{}' from {}", name, address == null ? "unknown address" : address);

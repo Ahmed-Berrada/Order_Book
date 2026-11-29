@@ -67,6 +67,23 @@ class SecurityConfigurationTest {
     }
 
     @Test
+    @Rulebook("AC-014")
+    void bearerTokensAloneSecureTheVenueButOnlyWithAnAudience() {
+        runner.withPropertyValues(properties("lob.security.oidc.issuer-uri=https://idp.example.test",
+                "lob.security.oidc.audience=lob-venue"))
+                .run(context -> assertThat(context).as("no Basic user: tokens only").hasNotFailed());
+        LobProperties.OidcProperties noAudience = new LobProperties.OidcProperties("https://idp.example.test",
+                "http://127.0.0.1:1/keys", null, "lob_roles", "lob_member", java.time.Duration.ofSeconds(60));
+        assertThatIllegalStateException().isThrownBy(() -> BearerTokens.decoder(noAudience))
+                .withMessageContaining("lob.security.oidc.audience is not");
+        assertThat(new LobProperties.OidcProperties(" ", null, null, "r", "m", java.time.Duration.ZERO).enabled())
+                .isFalse();
+        assertThat(BearerTokens.decoder(new LobProperties.OidcProperties("https://idp.example.test", null,
+                "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60))))
+                .as("keys from the issuer's discovery, fetched at the first token").isNotNull();
+    }
+
+    @Test
     @Rulebook("AC-003")
     void aMemberUserWithoutAMemberAndADuplicateUserStopTheVenue() {
         String hash = ENCODER.encode("x");
@@ -137,7 +154,7 @@ class SecurityConfigurationTest {
                 new LobProperties.FixProperties(true, "127.0.0.1", 9999, "LOB", List.of("MEMBER1"), List.of("RISK"),
                         null, SelfTradeMode.CANCEL_NEWEST, passwords, null),
                 null, null, List.of(), new LobProperties.SecurityProperties(secure, List.of(), 5,
-                        java.time.Duration.ofMinutes(1), false, java.time.Duration.ofMinutes(10)), null, null, null);
+                        java.time.Duration.ofMinutes(1), false, java.time.Duration.ofMinutes(10), null), null, null, null);
     }
 
     @Test

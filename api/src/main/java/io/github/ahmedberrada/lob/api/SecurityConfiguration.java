@@ -83,7 +83,7 @@ class SecurityConfiguration {
         if (!security.enabled()) {
             return new InMemoryUserDetailsManager();
         }
-        if (security.users().isEmpty()) {
+        if (security.users().isEmpty() && !oidc(properties)) {
             throw new IllegalStateException(
                     "lob.security.enabled is true but no user is configured (lob.security.users); "
                             + "configure users, or disable security explicitly with lob.security.enabled=false");
@@ -99,16 +99,25 @@ class SecurityConfiguration {
                         + " is not a hash with an algorithm prefix such as {bcrypt}; plain text is refused");
             }
             users.add(org.springframework.security.core.userdetails.User.withUsername(user.name())
-                    .password(user.password()).authorities(authorities(user)).build());
+                    .password(user.password())
+                    .authorities(authorities(user.name(), user.roles(), user.memberId())).build());
         }
         return new InMemoryUserDetailsManager(users);
     }
 
-    /** A higher role includes the lower ones; a member user also carries the member it acts for. */
-    private static List<org.springframework.security.core.GrantedAuthority> authorities(
-            LobProperties.UserProperties user) {
+    /** Whether bearer tokens from an OpenID Connect provider are accepted (AC-014). */
+    static boolean oidc(LobProperties properties) {
+        return properties.security().oidc() != null && properties.security().oidc().enabled();
+    }
+
+    /**
+     * A higher role includes the lower ones; a member user, or token, also carries the member it acts for. The same
+     * for a configured user and a bearer token (AC-014).
+     */
+    static List<org.springframework.security.core.GrantedAuthority> authorities(String name,
+            List<LobProperties.Role> roles, long memberId) {
         Set<String> names = new LinkedHashSet<>();
-        for (LobProperties.Role role : user.roles()) {
+        for (LobProperties.Role role : roles) {
             switch (role) {
                 case ADMIN -> {
                     names.add("ROLE_ADMIN");
@@ -123,10 +132,10 @@ class SecurityConfiguration {
             }
         }
         if (names.contains("ROLE_MEMBER") && !names.contains("ROLE_ADMIN")) {
-            if (user.memberId() <= 0) {
-                throw new IllegalStateException("the member user " + user.name() + " needs a member ID (member-id)");
+            if (memberId <= 0) {
+                throw new IllegalStateException("the member user " + name + " needs a member ID (member-id)");
             }
-            names.add(MEMBER_AUTHORITY + user.memberId());
+            names.add(MEMBER_AUTHORITY + memberId);
         }
         return AuthorityUtils.createAuthorityList(names.toArray(String[]::new));
     }
@@ -145,8 +154,15 @@ class SecurityConfiguration {
             LOG.warn("lob.security.enabled is false: every caller who reaches this port is trusted as the operator");
             return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build();
         }
-        return http.httpBasic(b -> b.authenticationEntryPoint(ThrottledAuthentication.ENTRY_POINT))
-                .authorizeHttpRequests(a -> a
+        if (!properties.security().users().isEmpty()) {
+            http.httpBasic(b -> b.authenticationEntryPoint(ThrottledAuthentication.ENTRY_POINT));
+        }
+        if (oidc(properties)) {                                            // AC-014
+            LobProperties.OidcProperties oidc = properties.security().oidc();
+            http.oauth2ResourceServer(o -> o.jwt(j -> j.decoder(BearerTokens.decoder(oidc))
+                    .jwtAuthenticationConverter(BearerTokens.converter(oidc))));
+        }
+        return http.authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/instruments/*/phase").hasRole("ADMIN")
                         .requestMatchers("/api/v1/members/**").hasRole("ADMIN")
