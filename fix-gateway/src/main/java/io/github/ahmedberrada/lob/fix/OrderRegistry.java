@@ -11,7 +11,7 @@ import quickfix.SessionID;
  * Which session owns which order, under which ClOrdID (ADR-0006 §3). In memory: see the limitation in
  * the Rules of Engagement.
  *
- * <p>An order's fills are applied on its instrument's writer thread; status and cancel requests read it
+ * <p>An order's fills are applied on its instrument's publisher thread (ADR-0026); status and cancel requests read it
  * from QuickFIX/J threads, hence the synchronized accessors.
  */
 final class OrderRegistry {

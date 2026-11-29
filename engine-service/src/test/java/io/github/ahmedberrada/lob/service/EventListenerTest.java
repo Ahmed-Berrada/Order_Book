@@ -42,7 +42,7 @@ class EventListenerTest {
     }
 
     @Test
-    void seesEveryCommandInOrderOnTheInstrumentThreadWithItsContext() throws IOException {
+    void seesEveryCommandInOrderOnTheInstrumentsPublisherThreadWithItsContext() throws IOException {
         List<Seen> seen = new CopyOnWriteArrayList<>();
         try (MatchingService service = start()) {
             service.addListener((symbol, batch, context) ->
@@ -61,7 +61,7 @@ class EventListenerTest {
         assertThat(aapl).extracting(Seen::commandSequence).containsExactlyElementsOf(
                 LongStream.rangeClosed(1, 21).boxed().toList());
         assertThat(aapl).extracting(Seen::context).startsWith("client-0", "client-1").endsWith("client-20");
-        assertThat(aapl).extracting(Seen::thread).containsOnly("lob-AAPL");
+        assertThat(aapl).extracting(Seen::thread).as("one thread per instrument, in order (ADR-0026)").containsOnly("lob-AAPL-publish");
         assertThat(seen.stream().filter(s -> s.symbol().equals("MSFT"))).hasSize(20)
                 .allSatisfy(s -> assertThat(s.context()).isNull());
     }
