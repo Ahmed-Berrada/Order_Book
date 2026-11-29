@@ -22,27 +22,36 @@ which runs the listeners and only then completes the futures. Nothing a client o
   acknowledgement still means the command is on the device (RS-001) and its reports are out;
 - a failed or refused command is reported in its place in the order, not ahead of earlier successes.
 
-The hand-off is a bounded queue: when the publisher falls behind, the instrument's thread waits, so a slow listener
-slows the instrument down as it did before, and nothing piles up without bound. An error in a listener fails what is
-left of its group, marks the instrument's state unknown and halts it (OE-006), as an error on the instrument's thread
-did. At close, the instrument's thread finishes its queue, then the publisher its reports.
+The hand-off is bounded in commands, by the queue's own capacity: when that many commands are processed but not yet
+reported, the instrument's thread waits, so a slow listener slows the instrument as it did before, and with the
+queue in front, at most twice the queue's capacity is ever in the venue unacknowledged. The commands waiting on the
+publisher are shown as `lob_reports_pending`, beside `lob_queue_depth`.
+
+An error in a listener fails what is left of its group, marks the instrument's state unknown and halts it (OE-006),
+and from then on no later group is reported to the listeners either: they would see a gap, and the market-data book
+and the FIX order registry would silently diverge. The commands of those groups are journaled and fail with an
+unknown outcome, like after a failed flush. An error on the instrument's own thread fails its group in its place,
+after the groups before it are reported, and the publisher still drains and stops, so the instrument still closes.
+At close, the instrument's thread finishes its queue, then the publisher its reports.
 
 ## Measurements
 
-Thread CPU time at 12,000 requests a second over FIX, about 300,000 commands, two runs of each (4 vCPUs shared with
-the load client):
+Thread CPU time while `FixLoadRun` offered 12,000 requests a second for 5 s of warm-up and 20 s, on 4 vCPUs shared
+with the load client; two runs of each build, which agreed to within 2%. The builds did not process the same number
+of commands (the old one fell behind and refused some), so the time per command is the fair comparison:
 
-| | Instrument thread | Publisher thread | Total |
-|---|---:|---:|---:|
-| Before | 14.8 s (53 µs a command) | — | 14.8 s |
-| After | 6.4 s (21 µs a command) | 13.0 s (44 µs a command) | 19.4 s |
+| | Commands | Instrument thread | Publisher thread | Total per command |
+|---|---:|---:|---:|---:|
+| Before | 278,905 and 278,160 | 14.8 s: 53 µs a command | — | 53 µs |
+| After | 299,350 and 300,004 | 6.4 s: 21 µs a command | 13.0 s: 44 µs a command | 65 µs |
 
 ## Consequences
 
 - The instrument's thread does less than half its former work: journalling and matching. The ceiling of one
-  instrument is now the publisher's, about 23,000 commands a second here against about 19,000 before: some 20% more,
-  not twice, because the reports cost more on their own thread than they did inline (the hand-off, and the batch
-  read on another core), and they were most of the cost.
+  instrument is now the publisher's. Estimated from the CPU per command above, not measured at saturation, it is
+  about 23,000 commands a second here against about 19,000 before: some 20% more, not twice, because the reports
+  cost more on their own thread than they did inline (the hand-off, and the batch read on another core), and they
+  were most of the cost. Per-command costs at saturation, with larger groups, will differ.
 - About a third more CPU in total per command. A venue with many busy instruments on few cores may not gain.
 - The reports remain the cost to cut next: QuickFIX/J's per-message store write is what makes resends work, so it is
   kept.

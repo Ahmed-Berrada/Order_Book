@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The message-rate and order-to-trade throttles (OE-008, OE-009, ADR-0021). Thread-safe: {@link #check} runs on
- * the submitting threads, {@link #onEvents} on the instruments' threads.
+ * the submitting threads, {@link #onEvents} on the instruments' publisher threads (ADR-0026).
  */
 final class Throttles implements EventListener {
 

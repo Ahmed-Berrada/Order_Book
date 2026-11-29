@@ -145,8 +145,7 @@ class GroupCommitTest {
         assertThat(read.join()).isEqualTo(1);
         assertThat(engine.flushes()).as("one flush for the first command, one for the nine behind it").isEqualTo(2);
         assertThat(published).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L);
-        assertThat(flushesWhenPublished).as("each command was flushed before anyone saw it")
-                .containsExactly(1L, 2L, 2L, 2L, 2L, 2L, 2L, 2L, 2L, 2L);
+        assertFlushedBeforePublished(1L, 2L, 2L, 2L, 2L, 2L, 2L, 2L, 2L, 2L);
         assertThat(groups).as("commands per flush").containsExactly(1, 9);
         assertThat(observed).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L);
     }
@@ -187,6 +186,45 @@ class GroupCommitTest {
         assertThatThrownBy(future::join).isInstanceOf(CompletionException.class).cause()
                 .isInstanceOfSatisfying(RequestRefusedException.class,
                         e -> assertThat(e.reason()).isEqualTo(RequestRefusedException.Reason.HALTED));
+    }
+
+    @Test
+    void afterAListenerErrorNoLaterBatchIsReportedSoListenersNeverSeeAGap() throws Exception {
+        engine = JournaledEngine.open(directory, INSTRUMENT, new JournalOptions(FsyncPolicy.GROUP, 0), clock);
+        List<Long> seen = new CopyOnWriteArrayList<>();
+        CountDownLatch thirdProcessed = new CountDownLatch(1);
+        EventListener dies = (symbol, batch, context) -> {
+            seen.add(batch.commandSequence());
+            if (batch.commandSequence() == 2) {
+                try {
+                    thirdProcessed.await();                // the instrument's thread runs ahead meanwhile
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new StackOverflowError("simulated");
+            }
+        };
+        worker = new SymbolWorker(engine, 1_000, List.of(dies));
+        assertThat(worker.submit(buy(100)).join().commandSequence()).isEqualTo(1);
+        CompletableFuture<EventBatch> failing = worker.submit(buy(99));
+        while (engine.lastCommandSequence() < 2) {
+            Thread.sleep(1);
+        }
+        CompletableFuture<EventBatch> after = worker.submit(buy(98));            // accepted: not halted yet
+        while (engine.lastCommandSequence() < 3) {
+            Thread.sleep(1);
+        }
+        thirdProcessed.countDown();
+        assertThat(failing).failsWithin(java.time.Duration.ofSeconds(10));
+        assertThatThrownBy(after::join).as("journaled, but never reported: its outcome is unknown")
+                .cause().isInstanceOf(UncheckedIOException.class).hasMessageContaining("outcome not reported");
+        assertThat(worker.book(5)).as("a read: the state is unknown").failsWithin(java.time.Duration.ofSeconds(10));
+        assertThat(seen).as("the listener sees no batch after the one it failed on").containsExactly(1L, 2L);
+        for (int i = 0; i < 500 && worker.pendingReports() > 0; i++) {
+            Thread.sleep(10);                                  // released just after the last future completes
+        }
+        assertThat(worker.pendingReports()).as("nothing left unreported").isZero();
+        assertThat(worker.isHalted()).isTrue();
     }
 
     @Test
@@ -251,7 +289,18 @@ class GroupCommitTest {
         first.join();
         waiting.forEach(CompletableFuture::join);
         assertThat(engine.flushes()).isEqualTo(6);
-        assertThat(flushesWhenPublished).containsExactly(1L, 2L, 3L, 4L, 5L, 6L);
+        assertFlushedBeforePublished(1L, 2L, 3L, 4L, 5L, 6L);
+    }
+
+    /**
+     * Each command was published only once the flush that carries it had happened: at least that many flushes then,
+     * perhaps more, as the instrument's thread may already have flushed later groups (ADR-0026).
+     */
+    private void assertFlushedBeforePublished(long... flushNeeded) {
+        assertThat(flushesWhenPublished).as("each command was flushed before anyone saw it").hasSize(flushNeeded.length);
+        for (int i = 0; i < flushNeeded.length; i++) {
+            assertThat(flushesWhenPublished.get(i)).as("command %d", i + 1).isGreaterThanOrEqualTo(flushNeeded[i]);
+        }
     }
 
     private static Thread workerThread() {
