@@ -18,6 +18,11 @@ spring:
       enabled: true
 
 # The venue (ADR-0005 §5). Instruments are declared at startup, like on a real exchange.
+# Bearer tokens from an OpenID Connect provider, alongside or instead of Basic users (AC-014):
+#   lob.security.oidc.issuer-uri: https://idp.example.com/realms/venue
+#   lob.security.oidc.audience: lob-venue            (required with an issuer)
+#   lob.security.oidc.jwk-set-uri: ...               (optional: else from the issuer's discovery)
+#   lob.security.oidc.roles-claim / member-claim: lob_roles / lob_member
 lob:
   data-directory: ${LOB_DATA_DIR:./data}
   queue-capacity: 10000

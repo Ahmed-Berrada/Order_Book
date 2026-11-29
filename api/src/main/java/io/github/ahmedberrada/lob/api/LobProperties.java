@@ -141,7 +141,29 @@ public record LobProperties(
             @DefaultValue("true") boolean enabled, @DefaultValue List<@Valid UserProperties> users,
             @DefaultValue("5") @PositiveOrZero int maxFailures, @DefaultValue("1m") @NotNull Duration lockout,
             @DefaultValue("false") boolean tlsTerminatedInFront,
-            @DefaultValue("10m") @NotNull Duration credentialCache) {
+            @DefaultValue("10m") @NotNull Duration credentialCache,
+            @DefaultValue @Valid OidcProperties oidc) {
+    }
+
+    /**
+     * Bearer tokens from an OpenID Connect provider for the REST API (AC-014), on when {@code issuerUri} is set.
+     *
+     * @param issuerUri   the provider; a token's {@code iss} must be exactly this
+     * @param jwkSetUri   where its signing keys are; by default found from the issuer's discovery document
+     * @param audience    the venue's audience: a token's {@code aud} must name it
+     * @param rolesClaim  the claim listing the token's roles: {@code READ}, {@code MEMBER}, {@code ADMIN}
+     * @param memberClaim the claim giving the member a {@code MEMBER} token acts for (AC-005)
+     * @param clockSkew   how far the venue's clock and the provider's may disagree on a token's validity
+     */
+    public record OidcProperties(String issuerUri, String jwkSetUri, String audience,
+            @DefaultValue("lob_roles") @NotBlank String rolesClaim,
+            @DefaultValue("lob_member") @NotBlank String memberClaim,
+            @DefaultValue("60s") @NotNull Duration clockSkew) {
+
+        /** Whether bearer tokens are accepted at all. */
+        public boolean enabled() {
+            return issuerUri != null && !issuerUri.isBlank();
+        }
     }
 
     /**

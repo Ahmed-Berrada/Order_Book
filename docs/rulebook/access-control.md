@@ -13,7 +13,7 @@ Terms used below:
 ## Authentication
 
 **AC-001: Authentication.** With security enabled (the default), every REST request must carry valid HTTP
-Basic credentials, and every FIX Logon must carry a `Password` (tag 554) that matches its CompID. A request
+Basic credentials, or a bearer token (AC-014), and every FIX Logon must carry a `Password` (tag 554) that matches its CompID. A request
 without or with wrong credentials is answered `401`, and a Logon is rejected. Nothing is processed for an
 unauthenticated caller.
 
@@ -21,9 +21,24 @@ unauthenticated caller.
 an algorithm prefix (`{bcrypt}…`). A secret without a prefix, which would be plain text, makes the venue refuse
 to start.
 
-**AC-003: Failing closed.** With security enabled, the venue refuses to start if no user is configured, or if a
-FIX session has no password. Disabling security is an explicit setting (`lob.security.enabled=false`), logged
+**AC-003: Failing closed.** With security enabled, the venue refuses to start if no user is configured and no
+token issuer either (AC-014), or if a FIX session has no password. Disabling security is an explicit setting (`lob.security.enabled=false`), logged
 as a warning at start-up.
+
+**AC-014: Bearer tokens from an OpenID Connect provider.** With `lob.security.oidc.issuer-uri` set, a REST request
+may instead carry `Authorization: Bearer <JWT>` issued by that provider, alongside or instead of Basic users. The
+venue accepts a token only if all of these hold, and answers `401` otherwise:
+
+- it is signed with RS256, PS256 or ES256 by a key in the provider's key set (from `lob.security.oidc.jwk-set-uri`,
+  or from the issuer's discovery document at the first token); never unsigned, never with a shared secret;
+- its `iss` is exactly the issuer, its `aud` names the venue (`lob.security.oidc.audience`, required: without it
+  a token issued for another service would do), it has a subject and an expiry, and it has not expired
+  (`lob.security.oidc.clock-skew`, 60 s, allowed for the clocks);
+- its roles claim (`lob_roles` by default) lists only `READ`, `MEMBER` or `ADMIN`, and a `MEMBER` token names its
+  member in the member claim (`lob_member`): the same roles and member binding as a configured user (AC-004,
+  AC-005).
+
+A token is never logged, not even when it is refused. Lockouts (AC-009) do not apply: a token cannot be guessed.
 
 ## Authorisation
 
