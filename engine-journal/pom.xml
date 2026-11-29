@@ -149,7 +149,13 @@
                             <excludedTestClasses>
                                 <param>io.github.ahmedberrada.lob.journal.ArchitectureTest</param>
                                 <param>io.github.ahmedberrada.lob.journal.ProcessCrashTest</param>
+                                <!-- keytool and real TLS handshakes for every mutant: it ran most of the job's hour.
+                                     It runs in every build; its class, TLS wiring only, is not mutated. -->
+                                <param>io.github.ahmedberrada.lob.journal.ReplicationTlsTest</param>
                             </excludedTestClasses>
+                            <excludedClasses>
+                                <param>io.github.ahmedberrada.lob.journal.ReplicationTls</param>
+                            </excludedClasses>
                             <mutationThreshold>80</mutationThreshold>
                             <outputFormats>
                                 <param>HTML</param>
