@@ -74,6 +74,17 @@ final class SymbolWorker implements AutoCloseable {
     private volatile boolean stateUnknown;
     private final CommandObserver observer;
     private final int capacity;
+    /**
+     * The groups the instrument's thread has finished, in order, waiting to be reported: the listeners run and the
+     * futures complete on the publisher's thread, so the instrument's thread only journals and matches (ADR-0026).
+     */
+    private final BlockingQueue<Runnable> reports;
+    /** Commands processed but not yet reported: no more than the queue's capacity, so OE-005 still bounds them. */
+    private final java.util.concurrent.Semaphore unreported;
+    private final Thread publisher;
+    private volatile boolean instrumentDone;
+    /** A report failed: no later group is reported to the listeners, which would see a gap (ADR-0026). */
+    private volatile boolean reportingFailed;
 
     SymbolWorker(JournaledEngine engine, int queueCapacity) {
         this(engine, queueCapacity, List.of());
@@ -92,6 +103,9 @@ final class SymbolWorker implements AutoCloseable {
         this.engine = engine;
         this.listeners = listeners;
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
+        this.reports = new java.util.concurrent.LinkedBlockingQueue<>();  // bounded by unreported, in commands
+        this.unreported = new java.util.concurrent.Semaphore(queueCapacity);
+        this.publisher = Thread.ofPlatform().name("lob-" + symbol + "-publish").start(this::publishLoop);
         this.thread = Thread.ofPlatform().name("lob-" + symbol).start(this::runLoop);
     }
 
@@ -140,10 +154,15 @@ final class SymbolWorker implements AutoCloseable {
 
     /** Stops the instrument (OE-006) and says why in the log, once: the runbook starts from that line. */
     private void halt(UncheckedIOException cause) {
+        halt("its journal could not be written", cause);
+    }
+
+    /** Called from the instrument's thread and its publisher: logged once whichever comes first. */
+    private synchronized void halt(String why, UncheckedIOException cause) {
         if (!halted) {
             halted = true;
-            LOG.log(System.Logger.Level.ERROR, "Instrument " + symbol
-                    + " halted: its journal could not be written; restart the venue once the cause is fixed", cause);
+            LOG.log(System.Logger.Level.ERROR, "Instrument " + symbol + " halted: " + why
+                    + "; restart the venue once the cause is fixed", cause);
         }
     }
 
@@ -172,6 +191,11 @@ final class SymbolWorker implements AutoCloseable {
     /** Commands waiting for the instrument's thread (for metrics). */
     int queueDepth() {
         return queue.size();
+    }
+
+    /** Commands processed and flushed, waiting for their reports and acknowledgements (for metrics, ADR-0026). */
+    int pendingReports() {
+        return capacity - unreported.availablePermits();
     }
 
     int queueCapacity() {
@@ -240,6 +264,14 @@ final class SymbolWorker implements AutoCloseable {
     }
 
     private void runLoop() {
+        try {
+            serve();
+        } finally {
+            instrumentDone = true;                     // even after an Error: the publisher drains, then stops
+        }
+    }
+
+    private void serve() {
         int groupSize = engine.groupCommit() ? MAX_GROUP : 1;
         List<Task<?>> group = new ArrayList<>(groupSize);
         List<Done<?>> done = new ArrayList<>(groupSize);
@@ -258,16 +290,24 @@ final class SymbolWorker implements AutoCloseable {
                     int commands = (int) done.stream().filter(d -> d.task().journaled() && d.failure() == null).count();
                     UncheckedIOException flushFailure = flush(commands);
                     RequestRefusedException readRefusal = new RequestRefusedException(Reason.HALTED, symbol);
-                    for (Done<?> outcome : done) {
-                        outcome.report(flushFailure, readRefusal);
-                    }
+                    List<Done<?>> outcomes = List.copyOf(done);
+                    // After the flush: whatever the publisher does, the group's commands are on the device. Waiting
+                    // for room among the unreported commands makes a slow listener slow the instrument, as before.
+                    unreported.acquireUninterruptibly(outcomes.size());
+                    reports.add(() -> {
+                        try {
+                            report(outcomes, flushFailure, readRefusal);
+                        } finally {
+                            unreported.release(outcomes.size());
+                        }
+                    });
                 } catch (Error e) {
-                    // Nothing of this group can be vouched for: fail every task of it rather than leave it hanging.
+                    // Nothing of this group can be vouched for: fail every task of it rather than leave it hanging,
+                    // in its place in the order, after the groups before it are reported.
                     stateUnknown = true;
-                    halt(new UncheckedIOException("instrument thread failed", new IOException(e)));
-                    for (Task<?> task : group) {
-                        task.result().completeExceptionally(e);
-                    }
+                    halt("its thread failed", new UncheckedIOException("instrument thread failed", new IOException(e)));
+                    List<Task<?>> failed = List.copyOf(group);
+                    reports.add(() -> failed.forEach(task -> task.result().completeExceptionally(e)));
                     throw e;
                 }
             } catch (InterruptedException e) {
@@ -275,6 +315,56 @@ final class SymbolWorker implements AutoCloseable {
             } finally {
                 group.clear();
                 done.clear();
+            }
+        }
+    }
+
+    /** Reports a group, in order: listeners, then futures (ADR-0020 §3). An error fails what is left of it. */
+    private void report(List<Done<?>> outcomes, UncheckedIOException flushFailure, RequestRefusedException readRefusal) {
+        if (reportingFailed) {
+            // An earlier report failed: the listeners must not see this group after a gap, nor its sender an
+            // acknowledgement that was never reported. Its commands are journaled: their outcome is unknown.
+            UncheckedIOException unreportedOutcome = new UncheckedIOException("instrument " + symbol
+                    + " stopped reporting: outcome not reported", new IOException("an earlier report failed"));
+            for (Done<?> outcome : outcomes) {           // a read has already failed: the state is unknown
+                outcome.task().result().completeExceptionally(
+                        outcome.failure() != null ? outcome.failure() : unreportedOutcome);
+            }
+            return;
+        }
+        int reported = 0;
+        try {
+            for (Done<?> outcome : outcomes) {
+                outcome.report(flushFailure, readRefusal);
+                reported++;
+            }
+        } catch (Error e) {
+            // Nothing more of this group can be vouched for: fail it rather than leave it waiting, and stop.
+            reportingFailed = true;
+            stateUnknown = true;
+            halt("its reports could not be delivered", new UncheckedIOException("instrument publisher failed",
+                    new IOException(e)));
+            for (Done<?> outcome : outcomes.subList(reported, outcomes.size())) {
+                outcome.task().result().completeExceptionally(e);
+            }
+            LOG.log(System.Logger.Level.ERROR, "Instrument " + symbol + " publisher failed", e);
+        }
+    }
+
+    private void publishLoop() {
+        while (!instrumentDone || !reports.isEmpty()) {
+            try {
+                Runnable report = reports.poll(10, TimeUnit.MILLISECONDS);
+                if (report != null) {
+                    report.run();
+                }
+            } catch (InterruptedException e) {
+                // stopped by close() only, once the instrument's thread is done and every report is out
+            } catch (Throwable e) {
+                // Even the failure path failed (an OutOfMemoryError while logging, say): keep draining, so that
+                // neither the instrument's thread nor close() waits on a publisher that is gone.
+                reportingFailed = true;
+                stateUnknown = true;
             }
         }
     }
@@ -312,6 +402,7 @@ final class SymbolWorker implements AutoCloseable {
         accepting = false;
         try {
             thread.join();
+            publisher.join();                                  // every acknowledgement and report is out
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted while stopping " + symbol, e);

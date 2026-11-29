@@ -119,6 +119,10 @@ class MatchingServiceTest {
             assertThat(service.instrument("TSLA")).isEmpty();
             assertThat(service.isHalted("TSLA")).isFalse();
             assertThat(service.flushes("TSLA")).isZero();
+            assertThat(service.queueDepth("TSLA")).isZero();
+            assertThat(service.queueCapacity("TSLA")).isZero();
+            assertThat(service.pendingReports("TSLA")).isZero();
+            assertThat(service.pendingReports("AAPL")).isZero();
         }
         assertThat(directory.resolve("TSLA")).doesNotExist();
     }

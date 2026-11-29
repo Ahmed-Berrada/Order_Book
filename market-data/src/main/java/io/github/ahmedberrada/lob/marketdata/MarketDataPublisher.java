@@ -96,7 +96,7 @@ public final class MarketDataPublisher implements EventListener {
         };
     }
 
-    /** Called on the instrument's writer thread for every command (ADR-0004 §7). */
+    /** Called on the instrument's publisher thread (ADR-0026) for every command (ADR-0004 §7). */
     @Override
     public void onEvents(String symbol, EventBatch batch, Object context) {
         Channel channel = channels.get(symbol);
