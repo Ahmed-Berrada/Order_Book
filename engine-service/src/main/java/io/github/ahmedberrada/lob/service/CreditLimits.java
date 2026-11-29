@@ -15,11 +15,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A member's credit limit across the venue (RK-008): what it has at stake in every instrument together, in currency,
- * may not exceed its limit. Each instrument reports, on its own thread after every command, what each limited member
- * has at stake there (its open orders, parked stops and net position, RK-008); a new order reserves its own notional
- * before it is queued, and gives the reservation back once its instrument has reported. Orders on several
- * instruments at once can so never take a member over its limit together: at worst one is refused that a moment
- * later would have fitted. Thread-safe.
+ * may not exceed its limit when a new order is checked. Each instrument reports, on its own thread after every
+ * command, what each limited member has at stake there (its open orders, parked stops and net position) and its
+ * prices; a new order reserves what it could add at those prices before it is queued, and gives the reservation back
+ * once its instrument has reported. Orders on several instruments at once are so checked against each other, at the
+ * prices of the moment; prices that move after the check can still take a member over (RK-008). Thread-safe.
  */
 final class CreditLimits {
 
