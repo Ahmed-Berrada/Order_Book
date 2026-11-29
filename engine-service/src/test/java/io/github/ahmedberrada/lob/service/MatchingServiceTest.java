@@ -421,4 +421,18 @@ class MatchingServiceTest {
                     BigDecimal.valueOf(accepted)));
         }
     }
+
+    @Test
+    @Rulebook("RK-008")
+    void aSellIsReckonedAtTheBestBidItWouldTradeAt() throws IOException {
+        try (MatchingService service = withCreditLimit(directory, new AtomicLong(1), IngressLimits.NONE)) {
+            service.submit("AAPL", new LimitOrder(Side.BUY, 100, 10), 8, null).join();
+            service.submit("MSFT", new LimitOrder(Side.BUY, 100, 10), 8, null).join();
+            assertThat(service.submit("AAPL", new LimitOrder(Side.SELL, 1, 10), 7, null).join().events())
+                    .as("10.00 at the bid, though priced at 0.01").isNotEmpty();
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.SELL, 1, 10), 7, null), Reason.CREDIT_LIMIT);
+            assertRefused(service.submit("MSFT", new MarketOrder(Side.SELL, 1), 7, null), Reason.CREDIT_LIMIT);
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("10.00");
+        }
+    }
 }

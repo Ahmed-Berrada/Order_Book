@@ -213,7 +213,11 @@ public final class MatchingService implements AutoCloseable {
                 throttles.release(symbol, command, memberId);    // refused before the queue: not a message
             }
             if (reservation != CreditLimits.Reservation.NONE) {
-                result.whenComplete((batch, failure) -> credit.release(reservation));  // reported by then
+                result.whenComplete((batch, failure) -> {
+                    if (CreditLimits.knownOutcome(failure)) {        // reported by then, or never processed
+                        credit.release(reservation);
+                    }
+                });
             }
             return result;
         });
