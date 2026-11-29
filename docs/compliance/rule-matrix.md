@@ -6,7 +6,7 @@ of every module's tests. Do not edit by hand: change a rule or a test, then run 
 
 Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 
-**156 rules, 156 in force, 0 draft.**
+**157 rules, 157 in force, 0 draft.**
 
 | Rule | Title | Chapter | Status | Verified by |
 |---|---|---|---|---|
@@ -111,6 +111,7 @@ Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 | `RK-004` | Suspension | [members-and-risk](../rulebook/members-and-risk.md) | in force | JournaledEngineTest#membersLimitsAndPositionsSurviveARestartAndBatchesNameTheirMember, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, MatchingServiceTest#commandsRunForTheirMemberUnderItsLimitsAndTheKillSwitchWorks, MemberRiskFixTest#theKillSwitchCancelsTheMembersOrdersAndBlocksItsSession and 3 more |
 | `RK-005` | Resuming | [members-and-risk](../rulebook/members-and-risk.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, MemberRiskTest#aSuspendedMembersReplaceIsRefusedAndBadSuspensionsAreRejected, MemberRiskTest#theKillSwitchCancelsEverythingInOrderIdAndBlocksNewOrdersUntilResumed, MembersApiTest#theKillSwitchCancelsOrdersBlocksTheMemberAndCanBeLifted |
 | `RK-006` | Mass cancel | [members-and-risk](../rulebook/members-and-risk.md) | in force | FailureMappingTest#aMassCancelWhoseOutcomeIsUnknownIsNeverReportedAsRejected, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, MemberRiskFixTest#aMassCancelCancelsTheMembersOrdersInOneInstrumentOrAllAndReportsHowMany, MemberRiskFixTest#anInvalidMassCancelIsRejectedWithTheReason and 5 more |
+| `RK-007` | Restricted instruments | [members-and-risk](../rulebook/members-and-risk.md) | in force | MatchingServiceTest#aRestrictedMemberEntersNoOrderInThatInstrumentButMayCancel, RefusalMappingTest#aRestrictedMemberIsForbidden |
 | `RS-001` | Write-ahead | [resilience](../rulebook/resilience.md) | in force | GroupCommitTest#aFailedFlushAcknowledgesNoCommandOfTheGroupAndHalts, GroupCommitTest#everyCommandIsFlushedOnItsOwnWithTheOtherPolicy, GroupCommitTest#theCommandsWaitingTogetherShareOneFlushAndNothingIsPublishedBeforeIt, JournaledEngineTest#aPowerLossDuringAGroupLeavesJournalsThatRecover and 8 more |
 | `RS-002` | Recovery | [resilience](../rulebook/resilience.md) | in force | EndToEndTest#concurrentOrdersOverHttpSurviveARestart, JournaledEngineTest#aPowerLossDuringAGroupLeavesJournalsThatRecover, JournaledEngineTest#restartRestoresTheBookAndContinuesNumbering, ProcessCrashTest#killedProcessLosesNoAcknowledgedCommand and 2 more |
 | `RS-003` | Torn tail | [resilience](../rulebook/resilience.md) | in force | FrameReaderTest#cuttingTheFileAnywhereKeepsExactlyTheCompleteFrames, FrameReaderTest#damagedLastFrameIsATornTail, FrameReaderTest#zeroFilledTailIsATornTail, JournaledEngineTest#tornHeaderIsRewritten and 4 more |

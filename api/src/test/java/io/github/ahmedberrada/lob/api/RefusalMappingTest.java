@@ -104,4 +104,12 @@ class RefusalMappingTest {
                 .hasStatus(HttpStatus.INTERNAL_SERVER_ERROR).bodyJson()
                 .isLenientlyEqualTo("{\"reason\":\"OUTCOME_UNKNOWN\",\"title\":\"Outcome unknown\"}");
     }
+
+    @Test
+    @Rulebook("RK-007")
+    void aRestrictedMemberIsForbidden() {
+        assertThat(placeOrderFailingWith(new RequestRefusedException(Reason.RESTRICTED, "AAPL")))
+                .hasStatus(HttpStatus.FORBIDDEN).bodyJson()
+                .isLenientlyEqualTo("{\"reason\":\"RESTRICTED\",\"status\":403}");
+    }
 }
