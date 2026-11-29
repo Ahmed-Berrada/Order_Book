@@ -58,4 +58,31 @@ class ReplicationConfigurationTest {
         runner.withPropertyValues(venue).withPropertyValues("lob.replication.standby-host=127.0.0.1")
                 .run(context -> assertThat(context).hasFailed());
     }
+
+    @Test
+    @Rulebook("RS-017")
+    void aStandbyBeyondLoopbackNeedsTlsOrAnExplicitClearLink() throws Exception {
+        Path secretFile = Files.write(directory.resolve("secret"),
+                "a replication secret of 32 bytes or more".getBytes(StandardCharsets.UTF_8));
+        String[] venue = {"lob.data-directory=" + directory.resolve("primary"), "lob.instruments[0].symbol=AAPL",
+            "lob.instruments[0].tick-size=0.01", "lob.instruments[0].max-order-quantity=100",
+            "lob.instruments[0].max-price=1000.00", "lob.replication.standby-host=192.0.2.10",
+            "lob.replication.secret-file=" + secretFile};
+        runner.withPropertyValues(venue).run(context -> assertThat(context).hasFailed().getFailure()
+                .rootCause().hasMessageContaining("encrypt the link with lob.replication.tls.*"));
+        LobProperties.ReplicationProperties clear = new LobProperties.ReplicationProperties("192.0.2.10", 9879,
+                secretFile, java.time.Duration.ofSeconds(1), null, true);
+        assertThat(clear.target().tls()).as("in clear, as stated").isNull();
+        LobProperties.ReplicationProperties unknown = new LobProperties.ReplicationProperties("no-such-host.invalid",
+                9879, secretFile, java.time.Duration.ofSeconds(1), null, false);
+        assertThatThrownBy(unknown::target).as("an unknown host is not loopback").hasMessageContaining("RS-017");
+        LobProperties.ReplicationTlsProperties incomplete = new LobProperties.ReplicationTlsProperties(true,
+                directory, "x", "PKCS12", null, null, "PKCS12");
+        assertThatThrownBy(incomplete::toTls).hasMessageContaining("trust-store");
+        assertThat(new LobProperties.ReplicationTlsProperties(false, null, null, "PKCS12", null, null, "PKCS12")
+                .toTls()).isNull();
+        assertThat(incomplete.toString()).doesNotContain("x]");
+        assertThatThrownBy(new LobProperties.ReplicationTlsProperties(false, directory, null, "PKCS12", null, null,
+                "PKCS12")::toTls).as("stores, but not enabled").hasMessageContaining("not enabled");
+    }
 }

@@ -42,7 +42,7 @@ that is still running can reach no standby that has seen the new term, and a new
 it is reachable, so none will confirm its commands, so by RS-015 it acknowledges none: two
 venues cannot both acknowledge.
 
-### 5. Authenticated, not encrypted
+### 5. Authenticated, and encrypted over TLS
 
 Each side proves a shared secret to the other with an HMAC over both sides' fresh nonces, the instrument and the term,
 and from these derives a key for the connection. Every later message carries an HMAC under that key of its direction,
@@ -52,8 +52,13 @@ newer authenticated connection for an instrument, at its term or higher, replace
 restarted primary is not locked out by its own dead connection; connections are capped, and one that has not
 authenticated 10 seconds after it opened is closed. An authenticated connection has no read timeout, since a quiet
 instrument sends nothing for hours: TCP keepalive finds a dead peer. The standby forces the commands before the seals
-that cover them, and every new file and directory before its first confirmation. It is not encrypted: it runs on a private network or a tunnel between the two machines, like the journal's
-storage network would.
+that cover them, and every new file and directory before its first confirmation.
+
+The link carries every order, so it is encrypted (added in phase 9f, RS-017): mutual TLS, the standby's certificate
+checked for the host the primary reached, the primary's for the standby's trust store. The secret and the message
+MACs stay inside it, so a stolen certificate alone does not let anyone write to the standby, nor the secret alone
+read the link. A link in clear is still possible, for a standby on the same machine or a network encrypted below
+(a tunnel, an encrypted fabric), and beyond loopback only when the venue's configuration says so.
 
 ## Consequences
 
