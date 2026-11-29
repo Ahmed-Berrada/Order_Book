@@ -74,6 +74,13 @@ final class SymbolWorker implements AutoCloseable {
     private volatile boolean stateUnknown;
     private final CommandObserver observer;
     private final int capacity;
+    /**
+     * The groups the instrument's thread has finished, in order, waiting to be reported: the listeners run and the
+     * futures complete on the publisher's thread, so the instrument's thread only journals and matches (ADR-0026).
+     */
+    private final BlockingQueue<Runnable> reports;
+    private final Thread publisher;
+    private volatile boolean instrumentDone;
 
     SymbolWorker(JournaledEngine engine, int queueCapacity) {
         this(engine, queueCapacity, List.of());
@@ -92,6 +99,8 @@ final class SymbolWorker implements AutoCloseable {
         this.engine = engine;
         this.listeners = listeners;
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
+        this.reports = new ArrayBlockingQueue<>(Math.max(16, queueCapacity / MAX_GROUP + 16));
+        this.publisher = Thread.ofPlatform().name("lob-" + symbol + "-publish").start(this::publishLoop);
         this.thread = Thread.ofPlatform().name("lob-" + symbol).start(this::runLoop);
     }
 
@@ -258,9 +267,10 @@ final class SymbolWorker implements AutoCloseable {
                     int commands = (int) done.stream().filter(d -> d.task().journaled() && d.failure() == null).count();
                     UncheckedIOException flushFailure = flush(commands);
                     RequestRefusedException readRefusal = new RequestRefusedException(Reason.HALTED, symbol);
-                    for (Done<?> outcome : done) {
-                        outcome.report(flushFailure, readRefusal);
-                    }
+                    List<Done<?>> outcomes = List.copyOf(done);
+                    // After the flush: whatever the publisher does, the group's commands are on the device. A full
+                    // queue of reports makes this thread wait, so a slow listener slows the instrument, as before.
+                    putReport(() -> report(outcomes, flushFailure, readRefusal));
                 } catch (Error e) {
                     // Nothing of this group can be vouched for: fail every task of it rather than leave it hanging.
                     stateUnknown = true;
@@ -275,6 +285,50 @@ final class SymbolWorker implements AutoCloseable {
             } finally {
                 group.clear();
                 done.clear();
+            }
+        }
+        instrumentDone = true;
+    }
+
+    private void putReport(Runnable report) {
+        while (true) {
+            try {
+                reports.put(report);
+                return;
+            } catch (InterruptedException e) {
+                // stopped by close() only
+            }
+        }
+    }
+
+    /** Reports a group, in order: listeners, then futures (ADR-0020 §3). An error fails what is left of it. */
+    private void report(List<Done<?>> outcomes, UncheckedIOException flushFailure, RequestRefusedException readRefusal) {
+        int reported = 0;
+        try {
+            for (Done<?> outcome : outcomes) {
+                outcome.report(flushFailure, readRefusal);
+                reported++;
+            }
+        } catch (Error e) {
+            // Nothing more of this group can be vouched for: fail it rather than leave it waiting, and stop.
+            stateUnknown = true;
+            halt(new UncheckedIOException("instrument publisher failed", new IOException(e)));
+            for (Done<?> outcome : outcomes.subList(reported, outcomes.size())) {
+                outcome.task().result().completeExceptionally(e);
+            }
+            LOG.log(System.Logger.Level.ERROR, "Instrument " + symbol + " publisher failed", e);
+        }
+    }
+
+    private void publishLoop() {
+        while (!instrumentDone || !reports.isEmpty()) {
+            try {
+                Runnable report = reports.poll(10, TimeUnit.MILLISECONDS);
+                if (report != null) {
+                    report.run();
+                }
+            } catch (InterruptedException e) {
+                // stopped by close() only, once the instrument's thread is done and every report is out
             }
         }
     }
@@ -312,6 +366,7 @@ final class SymbolWorker implements AutoCloseable {
         accepting = false;
         try {
             thread.join();
+            publisher.join();                                  // every acknowledgement and report is out
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted while stopping " + symbol, e);
