@@ -23,10 +23,23 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class CreditLimits {
 
-    /** What a command set aside, given back when its outcome is known. */
-    record Reservation(long memberId, BigDecimal amount) {
+    /** What a command set aside, given back once, when its outcome is known. */
+    static final class Reservation {
 
         static final Reservation NONE = new Reservation(0, BigDecimal.ZERO);
+
+        private final long memberId;
+        private final BigDecimal amount;
+        private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+
+        Reservation(long memberId, BigDecimal amount) {
+            this.memberId = memberId;
+            this.amount = amount;
+        }
+
+        BigDecimal amount() {
+            return amount;
+        }
     }
 
     /** One member's account: its limit, what each instrument reported, and what is reserved. */
@@ -124,9 +137,10 @@ final class CreditLimits {
         return cause == null || cause instanceof RequestRefusedException;
     }
 
+    /** Gives a reservation back; again, or for {@link Reservation#NONE}, does nothing. */
     void release(Reservation reservation) {
-        if (reservation.amount().signum() != 0) {
-            accounts.get(reservation.memberId()).release(reservation.amount());
+        if (reservation.amount.signum() != 0 && reservation.released.compareAndSet(false, true)) {
+            accounts.get(reservation.memberId).release(reservation.amount);
         }
     }
 

@@ -64,6 +64,8 @@ class CreditLimitsTest {
         CreditLimits.Reservation second = credit.reserve("AAPL", new LimitOrder(Side.BUY, 100, 4), 7);
         assertThat(credit.exposure(7)).as("exactly the limit is allowed").isEqualByComparingTo("10.00");
         credit.release(first);
+        credit.release(first);
+        assertThat(credit.exposure(7)).as("given back once").isEqualByComparingTo("4.00");
         credit.release(second);
         assertThat(credit.exposure(7)).isZero();
         assertThatThrownBy(() -> credit.reserve("AAPL", new LimitOrder(Side.BUY, Long.MAX_VALUE / 2, 3), 7))

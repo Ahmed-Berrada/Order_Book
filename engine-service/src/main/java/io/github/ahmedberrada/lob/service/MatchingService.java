@@ -208,13 +208,14 @@ public final class MatchingService implements AutoCloseable {
                 }
                 return CompletableFuture.failedFuture(refusal);
             }
-            CompletableFuture<EventBatch> result = worker.submit(command, memberId, context);
+            CompletableFuture<EventBatch> result = worker.submit(command, memberId, context, reservation);
             if (result.isCompletedExceptionally()) {
                 throttles.release(symbol, command, memberId);    // refused before the queue: not a message
             }
             if (reservation != CreditLimits.Reservation.NONE) {
                 result.whenComplete((batch, failure) -> {
-                    if (CreditLimits.knownOutcome(failure)) {        // reported by then, or never processed
+                    // Given back already if processed; here if refused before it was. Not if its outcome is unknown.
+                    if (CreditLimits.knownOutcome(failure)) {
                         credit.release(reservation);
                     }
                 });
