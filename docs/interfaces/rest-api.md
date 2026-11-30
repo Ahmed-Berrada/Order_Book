@@ -205,13 +205,14 @@ A member's [traders](../rulebook/members-and-risk.md#traders) are configured und
 see `application.yml`), each with a positive ID unique within the member; the member itself is trader `0`. An order,
 a replace or a cancel is entered for the trader named by the header `X-Trader-Id`, with `X-Member-Id` naming its
 member; without it, for the member itself. A `MEMBER` user configured with a `trader-id`, or a token with the trader
-claim (`lob_trader`), acts for that trader whatever the header says: the header may name only that trader, and
-anything else is a `403`, as is any trader from a user of the member itself. From an `ADMIN`, a trader its member
-does not have, or a trader without a member, is a `400` (AC-016). A trader cancels and replaces only its own orders
-(MB-007), and its mass cancel cancels only its own (RK-013). Its orders are checked against its member's limits,
-then its own (RK-010): the reasons are the same, plus `TRADER_SUSPENDED`. A replace by the member itself of a
-trader's order is checked against that trader's limits and suspension too (RK-010). Restricted instruments, the credit limit
-and the throttles stay the member's.
+claim (`lob_trader`) other than `0`, acts for that trader whatever the header says: the header may name only that
+trader, and anything else is a `403`, as is any trader from a user of the member itself. A trader claim of `0` is the
+member itself, as if the claim were absent; one that is not `0` or a positive ID, or names a trader its member does
+not have, is a `401`. From an `ADMIN`, a trader its member does not have, or a trader without a member, is a `400`
+(AC-016). A trader cancels and replaces only its own orders (MB-007), and its mass cancel cancels only its own
+(RK-013). Its orders are checked against its member's limits, then its own (RK-010): the reasons are the same, plus
+`TRADER_SUSPENDED`. A replace by the member itself of a trader's order is checked against that trader's limits and
+suspension too (RK-010). Restricted instruments, the credit limit and the throttles stay the member's.
 
 | Endpoint | Does |
 |---|---|

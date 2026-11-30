@@ -133,8 +133,7 @@ final class BearerTokens {
             if (member > 0 && !roles.contains(LobProperties.Role.ADMIN) && !members.contains(member)) {
                 throw refused("the token's member is not a member of the venue");      // AC-015
             }
-            Object traderClaim = jwt.getClaims().get(oidc.traderClaim());
-            long trader = traderClaim == null ? 0 : member(traderClaim, "the trader claim is not a trader ID");
+            long trader = trader(jwt.getClaims().get(oidc.traderClaim()));    // 0: the member itself
             if (trader > 0 && (roles.contains(LobProperties.Role.ADMIN) || !roles.contains(LobProperties.Role.MEMBER)
                     || !traders.getOrDefault(member, java.util.Set.of()).contains(trader))) {
                 throw refused("the token's trader is not a trader of its member");     // AC-016
@@ -154,6 +153,14 @@ final class BearerTokens {
             return 0;
         }
         return member(claim, "the member claim is not a member ID");
+    }
+
+    /** The trader claim: absent or {@code 0} is the member itself, trader 0 (AC-016). */
+    private static long trader(Object claim) {
+        if (claim == null || "0".equals(String.valueOf(claim))) {
+            return 0;
+        }
+        return member(claim, "the trader claim is not a trader ID");
     }
 
     /** A positive ID from a claim; its value is never echoed (AC-014). */
