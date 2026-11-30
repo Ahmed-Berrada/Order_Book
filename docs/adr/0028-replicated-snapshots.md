@@ -70,8 +70,8 @@ therefore has a snapshot as soon as the primary opens, not after the next interv
 ### 6. Fencing, integrity, and the protocol version
 
 The snapshot channel is accepted only for a primary at the term the instrument's command connection took up, after
-it: it never raises a term, and a deposed primary is refused there as on the command link (RS-016). Each offer checks
-the term again. Snapshots are not sealed (RS-013): they are derived data, recovery checks their frame, CRC and
+it and while that connection is held at the same term: it never raises a term, and a deposed primary is refused there
+as on the command link (RS-016). Each offer checks both again. Snapshots are not sealed (RS-013): they are derived data, recovery checks their frame, CRC and
 instrument and ignores a doubtful one, and the link's MACs already stop anyone but the primary writing them. The
 SHA-256 catches a snapshot changed between the primary's file and the standby's.
 
