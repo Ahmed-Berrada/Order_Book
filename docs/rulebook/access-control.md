@@ -65,8 +65,9 @@ off too. A FIX session acts for the member its CompID is provisioned under, as b
 **AC-016: Principals bound to a trader.** A member's traders are configured under it
 (`lob.members[i].traders`), each with a positive ID unique within the member, and act through their own principals:
 - a user with `trader-id` acts for that trader of its `member-id`, and a token for the trader in its trader claim
-  (`lob.security.oidc.trader-claim`, `lob_trader` by default); without either, a principal acts for its member itself,
-  trader `0`;
+  (`lob.security.oidc.trader-claim`, `lob_trader` by default); without either, or with a trader claim of `0`, a
+  principal acts for its member itself, trader `0`. A token whose trader claim is not `0` or a positive ID, or names a
+  trader its member does not have, or is not a `MEMBER` token, or is an `ADMIN` token, is refused (`401`);
 - a FIX session listed under a trader (`lob.members[i].traders[j].fix-comp-ids`) acts for that trader, and one listed
   under the member for the member itself; one session per trader, and all of a member's sessions share its self-trade
   group (SP-001), so they never trade with each other;
