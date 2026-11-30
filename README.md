@@ -479,7 +479,8 @@ java -cp "$CP:post-trade/target/post-trade-0.1.0-SNAPSHOT.jar" io.github.ahmedbe
 
 `transactions data/AAPL --tick-size 0.01 --reporting reporting.properties` writes the RTS 22 transaction reports
 of the members that are not investment firms, from the venue's reference data (LEIs, MIC, ISIN, and who each trader
-is, for the fields 57 to 60):
+is, for the fields 57 to 60); `cancellations` and `corrections` cancel reports sent by their transaction reference
+numbers, and report them anew from corrected reference data:
 [transaction reports](docs/compliance/transaction-reports.md).
 
 ```

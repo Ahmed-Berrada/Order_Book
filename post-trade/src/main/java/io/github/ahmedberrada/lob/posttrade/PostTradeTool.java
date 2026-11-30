@@ -4,6 +4,8 @@ import io.github.ahmedberrada.lob.journal.EventJournal;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -19,10 +21,17 @@ import java.util.Optional;
  * lob-post-trade trades|statement &lt;instrument-directory&gt; --tick-size &lt;value&gt;
  *     --fees maker=&lt;bps&gt;,taker=&lt;bps&gt;,auction=&lt;bps&gt; [--currency-scale &lt;digits&gt;]
  * lob-post-trade transactions &lt;instrument-directory&gt; --tick-size &lt;value&gt; --reporting &lt;file&gt;
+ * lob-post-trade cancellations &lt;instrument-directory&gt; --tick-size &lt;value&gt; --reporting &lt;file&gt;
+ *     --references &lt;file&gt;
+ * lob-post-trade corrections &lt;instrument-directory&gt; --tick-size &lt;value&gt; --reporting &lt;file&gt;
+ *     --references &lt;file&gt; [--submitted &lt;file&gt;]
  * </pre>
  *
  * Prints CSV, or with {@code transactions} the RTS 22 reports as XML (TR-001 to TR-005), on standard output, only
- * once every record has been computed and the trades balance (PT-008).
+ * once every record has been computed and the trades balance (PT-008). {@code cancellations} cancels the reports
+ * listed in {@code --references}, as the reference data given gave them (TR-006); {@code corrections} cancels them as
+ * the {@code --submitted} data gave them (by default the same) and reports them anew from {@code --reporting}
+ * (TR-007).
  * Exit codes: 0 success, 1 unreadable or unbalanced journal, 2 usage error.
  */
 public final class PostTradeTool {
@@ -45,7 +54,14 @@ public final class PostTradeTool {
 
     private static final String USAGE_TEXT = "usage: lob-post-trade trades|statement <instrument-directory> "
             + "--tick-size <value> --fees maker=<bps>,taker=<bps>,auction=<bps> [--currency-scale <digits>]\n"
-            + "       lob-post-trade transactions <instrument-directory> --tick-size <value> --reporting <file>";
+            + "       lob-post-trade transactions <instrument-directory> --tick-size <value> --reporting <file>\n"
+            + "       lob-post-trade cancellations <instrument-directory> --tick-size <value> --reporting <file> "
+            + "--references <file>\n"
+            + "       lob-post-trade corrections <instrument-directory> --tick-size <value> --reporting <file> "
+            + "--references <file> [--submitted <file>]";
+
+    /** The modes that write RTS 22 documents, from reference data. */
+    private static final List<String> REPORTING = List.of("transactions", "cancellations", "corrections");
 
     private PostTradeTool() {
     }
@@ -54,7 +70,8 @@ public final class PostTradeTool {
         System.exit(run(args, System.out, System.err));
     }
 
-    private record Arguments(String mode, Path directory, BigDecimal tickSize, FeeSchedule fees, Path reporting) {
+    private record Arguments(String mode, Path directory, BigDecimal tickSize, FeeSchedule fees, Path reporting,
+            Path references, Path submitted) {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
@@ -67,11 +84,22 @@ public final class PostTradeTool {
             return USAGE;
         }
         ReportingData reporting = null;
+        ReportingData submitted = null;
+        List<String> references = null;
         if (arguments.reporting() != null) {
             try {
                 reporting = ReportingData.load(arguments.reporting());
+                submitted = arguments.submitted() == null ? reporting : ReportingData.load(arguments.submitted());
             } catch (IOException | IllegalArgumentException e) {
                 err.println("error: reporting data: " + e.getMessage() + " (TR-002)");
+                return FAILED;
+            }
+        }
+        if (arguments.references() != null) {
+            try {
+                references = Files.readAllLines(arguments.references(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                err.println("error: references: " + e.getMessage() + " (TR-006)");
                 return FAILED;
             }
         }
@@ -84,13 +112,19 @@ public final class PostTradeTool {
             err.println("error: " + e.getMessage());
             return FAILED;
         }
-        if (arguments.mode().equals("transactions")) {
-            if (!reporting.symbol().equals(symbol)) {
-                err.println("error: the reporting data describe " + reporting.symbol() + ", the journal is "
-                        + symbol + "'s (TR-002)");
-                return FAILED;
+        if (REPORTING.contains(arguments.mode())) {
+            for (ReportingData data : List.of(reporting, submitted)) {
+                if (!data.symbol().equals(symbol)) {
+                    err.println("error: the reporting data describe " + data.symbol() + ", the journal is "
+                            + symbol + "'s (TR-002)");
+                    return FAILED;
+                }
             }
-            return report(records, reporting, out, err);
+            return switch (arguments.mode()) {
+                case "cancellations" -> cancel(records, reporting, null, references, out, err);
+                case "corrections" -> cancel(records, submitted, reporting, references, out, err);
+                default -> report(records, reporting, out, err);
+            };
         }
         return write(records, arguments.mode().equals("statement"), arguments.fees(), out, err);
     }
@@ -119,6 +153,37 @@ public final class PostTradeTool {
         out.print(document);
         err.println("note: the venue does not hold, and these reports leave out (TR-003): "
                 + String.join("; ", TransactionReports.leftOut(records, reporting)));
+        return OK;
+    }
+
+    /**
+     * Prints the cancellation of the listed reports as the submitted data gave them (TR-006), each followed by its
+     * report anew if corrected data are given (TR-007); nothing if a reference names no report of the submitted data
+     * or anything else would refuse a report.
+     */
+    static int cancel(List<TradeRecord> records, ReportingData submitted, ReportingData corrected,
+            List<String> references, PrintStream out, PrintStream err) {
+        Optional<String> imbalance = Balance.check(records);
+        if (imbalance.isPresent()) {
+            err.println("error: the trades do not balance on " + imbalance.get() + " (PT-008)");
+            return FAILED;
+        }
+        String document;
+        try {
+            document = TransactionReports.cancellations(records, submitted, corrected, references);
+        } catch (IllegalArgumentException e) {
+            err.println("error: " + e.getMessage());
+            return FAILED;
+        }
+        out.print(document);
+        long cancelled = document.lines().filter(line -> line.equals("      <Cxl>")).count();
+        long anew = document.lines().filter(line -> line.equals("      <New>")).count();
+        err.println("note: " + cancelled + " report(s) cancelled" + (corrected == null ? ""
+                : ", " + anew + " reported anew from the corrected reference data (TR-007)"));
+        if (anew > 0) {
+            err.println("note: the venue does not hold, and these reports leave out (TR-003): "
+                    + String.join("; ", TransactionReports.leftOut(records, corrected)));
+        }
         return OK;
     }
 
@@ -158,6 +223,8 @@ public final class PostTradeTool {
         String fees = null;
         String scale = null;
         String reporting = null;
+        String references = null;
+        String submitted = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if (!arg.startsWith("--")) {
@@ -173,23 +240,35 @@ public final class PostTradeTool {
                 case "--fees" -> fees = value;
                 case "--currency-scale" -> scale = value;
                 case "--reporting" -> reporting = value;
+                case "--references" -> references = value;
+                case "--submitted" -> submitted = value;
                 default -> throw new IllegalArgumentException("unknown option " + arg);
             }
         }
-        if (positional.size() != 2 || !List.of("trades", "statement", "transactions").contains(positional.get(0))) {
-            throw new IllegalArgumentException("expected trades, statement or transactions, then one instrument "
-                    + "directory");
+        if (positional.size() != 2 || !List.of("trades", "statement", "transactions", "cancellations", "corrections")
+                .contains(positional.get(0))) {
+            throw new IllegalArgumentException("expected trades, statement, transactions, cancellations or "
+                    + "corrections, then one instrument directory");
         }
-        boolean transactions = positional.get(0).equals("transactions");
+        String mode = positional.get(0);
+        boolean transactions = REPORTING.contains(mode);
         if (transactions != (reporting != null)) {
-            throw new IllegalArgumentException(transactions ? "transactions needs --reporting"
-                    : "--reporting is for transactions only");
+            throw new IllegalArgumentException(transactions ? mode + " needs --reporting"
+                    : "--reporting is for transactions, cancellations and corrections only");
+        }
+        boolean cancels = mode.equals("cancellations") || mode.equals("corrections");
+        if (cancels != (references != null)) {
+            throw new IllegalArgumentException(cancels ? mode + " needs --references"
+                    : "--references is for cancellations and corrections only");
+        }
+        if (submitted != null && !mode.equals("corrections")) {
+            throw new IllegalArgumentException("--submitted is for corrections only");
         }
         if (transactions && (fees != null || scale != null)) {
-            throw new IllegalArgumentException("--fees and --currency-scale are not for transactions");
+            throw new IllegalArgumentException("--fees and --currency-scale are not for " + mode);
         }
         if (transactions && tickSize == null) {
-            throw new IllegalArgumentException("transactions needs --tick-size");
+            throw new IllegalArgumentException(mode + " needs --tick-size");
         }
         if (!transactions && (tickSize == null || fees == null)) {
             throw new IllegalArgumentException("--tick-size and --fees are required");
@@ -208,7 +287,8 @@ public final class PostTradeTool {
         if (tick.signum() <= 0) {
             throw new IllegalArgumentException("tick size must be positive: " + tickSize);
         }
-        return new Arguments(positional.get(0), Path.of(positional.get(1)), tick, FeeSchedule.parse(fees, digits),
-                reporting == null ? null : Path.of(reporting));
+        return new Arguments(mode, Path.of(positional.get(1)), tick, FeeSchedule.parse(fees, digits),
+                reporting == null ? null : Path.of(reporting), references == null ? null : Path.of(references),
+                submitted == null ? null : Path.of(submitted));
     }
 }
