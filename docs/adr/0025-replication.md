@@ -1,6 +1,7 @@
 # ADR-0025: Synchronous replication to one standby, promoted by an operator
 
-- **Status:** Accepted
+- **Status:** Accepted. §1 is extended by [ADR-0028](0028-replicated-snapshots.md): snapshots, with the event
+  journal up to them, now reach the standby too, best effort, on a second connection.
 - **Date:** 2026-11-28
 
 ## Context
@@ -66,6 +67,7 @@ read the link. A link in clear is still possible, for a standby on the same mach
 - Each group of commands waits for one round trip to the standby as well as one flush.
 - Failover is manual: the outage lasts until an operator promotes the standby (the runbook gives the steps), plus
   its recovery from the journal (seconds for a day of commands, from the start of the journal: snapshots are not
-  replicated).
+  replicated). *Since phase 9g (ADR-0028, RS-018), from the newest snapshot to reach the standby, replaying only the
+  commands after it.*
 - The old primary, once deposed, is not a standby of the new one: its journal may hold commands that were never
   confirmed. It is resynchronised from empty.

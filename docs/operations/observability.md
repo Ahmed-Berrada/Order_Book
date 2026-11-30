@@ -35,6 +35,8 @@ suffixed).
 | `lob_journal_group_size` | summary | Commands covered by one flush (`GROUP`): about 1 at low load, growing with the load |
 | `lob_throttled_total` | counter | Members' orders and replaces refused before the queue by a throttle, by `member` and `reason`: `THROTTLED` (message rate, OE-008) or `ORDER_TO_TRADE_LIMIT` (OE-009). Appears with the first refusal |
 | `lob_request_seconds` | histogram | What a REST client waits for, from submission to acknowledgement: queueing, the engine, and the journal's flush with `fsync: GROUP` or `EVERY_COMMAND`. Tagged `symbol` (`unknown` for a symbol that is not listed), `lob_command` (the command's type), `lob_outcome` `accepted`, `rejected` (by the engine), `refused` (before the journal) or `unknown` (a failed write), and `error` (the exception's class, or `none`). Buckets from 50 µs to 10 s. The same measurement as the command's span (Tracing, below); `lob_request_active_seconds` counts those in progress. FIX commands are not in it |
+| `lob_replication_snapshots_total` | counter | Snapshots the standby has stored (RS-018): the snapshot a promoted standby would recover from. `0` without a standby |
+| `lob_replication_snapshot_failures_total` | counter | Snapshots that did not reach the standby (RS-018); the instrument goes on, and a promoted standby would recover from an older one, replaying more |
 | `lob_instrument_halted` | gauge | `1` if the instrument stopped after a journal failure (OE-006), else `0` |
 
 The JVM, process and HTTP server metrics that Spring Boot provides (`jvm_*`, `process_*`,
@@ -60,6 +62,7 @@ the command.
 | `VenueDown` | the scrape fails for 1 minute | page | [The venue does not start](runbook.md#the-venue-does-not-start) |
 | `QueueNearlyFull` | depth over 80% of capacity for 1 minute | warn | [The queue is nearly full](runbook.md#the-queue-is-nearly-full-or-commands-are-slow) |
 | `CommandLatencyHigh` | p99 command time over 5 ms for 5 minutes | warn | [Commands are slow](runbook.md#the-queue-is-nearly-full-or-commands-are-slow) |
+| `SnapshotNotReplicated` | a snapshot failed to reach the standby in 30 minutes | warn | [A snapshot does not reach the standby](runbook.md#a-snapshot-does-not-reach-the-standby) |
 | `VolatilityInterruption` | any interruption in 5 minutes | info | [A volatility interruption](runbook.md#a-volatility-interruption) |
 
 ## Dashboard
