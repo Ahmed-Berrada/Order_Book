@@ -379,7 +379,8 @@ public final class MatchingEngine {
             reason = RejectReason.INVALID_SELF_TRADE_GROUP;
         }
         if (reason == null) {
-            reason = riskCheck(order.side(), order.priceTicks(), order.priceTicks(), order.quantity(), 0, false);
+            reason = riskCheck(currentTrader, order.side(), order.priceTicks(), order.priceTicks(),
+                    order.quantity(), 0, false);
         }
         if (reason != null) {
             events.add(new OrderRejected(nextSequence++, orderId, reason));
@@ -440,7 +441,7 @@ public final class MatchingEngine {
             reason = RejectReason.NO_LIQUIDITY;
         }
         if (reason == null) {
-            reason = riskCheck(order.side(), 0, 0, order.quantity(), 0, false);
+            reason = riskCheck(currentTrader, order.side(), 0, 0, order.quantity(), 0, false);
         }
         if (reason != null) {
             events.add(new OrderRejected(nextSequence++, orderId, reason));
@@ -503,8 +504,8 @@ public final class MatchingEngine {
             reason = RejectReason.POST_ONLY_WOULD_TRADE;
         }
         if (reason == null) {
-            reason = riskCheck(order.side, replace.priceTicks(), replace.priceTicks(), replace.quantity(),
-                    order.remainingQuantity, true);
+            reason = riskCheck(order.traderId, order.side, replace.priceTicks(), replace.priceTicks(),   // RK-010
+                    replace.quantity(), order.remainingQuantity, true);
         }
         if (reason != null) {
             events.add(new ReplaceRejected(nextSequence++, replace.orderId(), reason));
@@ -567,7 +568,7 @@ public final class MatchingEngine {
         }
         if (reason == null) {
             boolean isLimit = stop.limitPriceTicks() != 0;
-            reason = riskCheck(stop.side(), isLimit ? stop.limitPriceTicks() : stop.stopPriceTicks(),
+            reason = riskCheck(currentTrader, stop.side(), isLimit ? stop.limitPriceTicks() : stop.stopPriceTicks(),
                     isLimit ? stop.limitPriceTicks() : 0, stop.quantity(), 0, false);
         }
         if (reason != null) {
@@ -742,9 +743,10 @@ public final class MatchingEngine {
 
     /**
      * The pre-trade checks of RK-002 for the member, then, for a trader other than 0, those of RK-010 for the
-     * trader; {@code null} if the order passes.
+     * trader; {@code null} if the order passes. The trader is the one the order belongs to: the sender's for a new
+     * order, the order's own for a replace, even one by trader 0 (RK-010).
      */
-    private RejectReason riskCheck(Side side, long notionalPrice, long collarPrice, long quantity,
+    private RejectReason riskCheck(long traderId, Side side, long notionalPrice, long collarPrice, long quantity,
             long replacedQuantity, boolean replacing) {
         if (currentMember == 0) {
             return null;
@@ -761,15 +763,16 @@ public final class MatchingEngine {
                 return reason;
             }
         }
-        TraderRecord trader = currentTrader == 0 ? null : traders.get(new TraderKey(currentMember, currentTrader));
+        TraderKey key = new TraderKey(currentMember, traderId);
+        TraderRecord trader = traderId == 0 ? null : traders.get(key);
         if (trader == null) {
             return null;
         }
         if (trader.suspended) {
             return RejectReason.TRADER_SUSPENDED;                                  // RK-010, RK-012
         }
-        return checkLimits(trader.limits, book.exposureOf(currentMember, currentTrader),
-                parkedTraderExposures.get(new TraderKey(currentMember, currentTrader)), trader.netPosition, side,
+        return checkLimits(trader.limits, book.exposureOf(currentMember, traderId),
+                parkedTraderExposures.get(key), trader.netPosition, side,
                 notionalPrice, collarPrice, quantity, replacedQuantity, replacing);
     }
 

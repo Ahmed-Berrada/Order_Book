@@ -418,20 +418,62 @@ class TraderRiskTest {
     }
 
     @Test
-    @Rulebook("RK-012")
+    @Rulebook({"RK-012", "RK-010"})
     void aSuspendedTradersReplaceIsRefusedButItsCancelIsAccepted() {
-        // a suspended trader has no open orders, unless restored with some: its replace is refused, its cancel accepted
-        MatchingEngine restored = MatchingEngine.restore(new EngineSnapshot(INSTRUMENT, 3, 1,
+        // a suspended trader has no open orders, unless restored with some: its replace is refused, even by the
+        // member itself, and its cancel accepted
+        MatchingEngine restored = MatchingEngine.restore(new EngineSnapshot(INSTRUMENT, 4, 1,
                 List.of(new RestingOrder(1, BUY, 90, 4, false, 0, 4, SelfTradeInstruction.NONE, false, 1, 7),
-                        new RestingOrder(2, BUY, 89, 4, false, 0, 4, SelfTradeInstruction.NONE, false, 1, 7)),
+                        new RestingOrder(2, BUY, 89, 4, false, 0, 4, SelfTradeInstruction.NONE, false, 1, 7),
+                        new RestingOrder(3, BUY, 88, 4, false, 0, 4, SelfTradeInstruction.NONE, false, 1, 7)),
                 0, List.of(), TradingPhase.CONTINUOUS, 0, List.of(), List.of(new TraderState(1, 7, NONE, true, 0))));
         assertThat(restored.process(new ReplaceOrder(1, 90, 3), 1, 7)).containsExactly(
                 new ReplaceRejected(1, 1, TRADER_SUSPENDED));
-        assertThat(restored.process(new ReplaceOrder(1, 90, 3), 1, 0)).as("the member itself")
-                .containsExactly(new OrderReplaced(2, 1, BUY, 90, 3, true));
-        assertThat(restored.process(new CancelOrder(1), 1, 7)).containsExactly(new OrderCancelled(3, 1, 3, CLIENT_REQUEST));
+        assertThat(restored.process(new ReplaceOrder(1, 90, 3), 1, 0)).as("the member itself, for its trader")
+                .containsExactly(new ReplaceRejected(2, 1, TRADER_SUSPENDED));
+        assertThat(restored.process(new ReplaceOrder(1, 90, 3), 0)).as("the operator")
+                .containsExactly(new OrderReplaced(3, 1, BUY, 90, 3, true));
+        assertThat(restored.process(new CancelOrder(1), 1, 7)).containsExactly(new OrderCancelled(4, 1, 3, CLIENT_REQUEST));
+        assertThat(restored.process(new CancelOrder(3), 1, 0)).as("the member itself")
+                .containsExactly(new OrderCancelled(5, 3, 4, CLIENT_REQUEST));
         assertThat(restored.process(MassCancel.all(), 1, 7)).containsExactly(
-                new MassCancelled(4, 1, null, 1, 7), new OrderCancelled(5, 2, 4, MASS_CANCEL));
+                new MassCancelled(6, 1, null, 1, 7), new OrderCancelled(7, 2, 4, MASS_CANCEL));
+    }
+
+    @Test
+    @Rulebook({"RK-010", "MB-007"})
+    void aReplaceByTraderZeroIsCheckedAgainstTheOrdersTraderAtEachBoundary() {
+        traderLimits(1, 7, new MemberLimits(10, 1_000, 0, 1, 0));
+        long order = ((OrderAccepted) limit(1, 7, BUY, 90, 6).getFirst()).orderId();
+        assertThat(rejection(engine.process(new ReplaceOrder(order, 90, 11), 1, 0))).as("the trader's quantity")
+                .isEqualTo(RISK_ORDER_QUANTITY);
+        assertThat(engine.process(new ReplaceOrder(order, 90, 10), 1, 0)).as("10: on the limit")
+                .first().isInstanceOf(OrderReplaced.class);
+        assertThat(rejection(engine.process(new ReplaceOrder(order, 101, 10), 1, 0))).as("the trader's notional")
+                .isEqualTo(RISK_ORDER_NOTIONAL);
+        assertThat(engine.process(new ReplaceOrder(order, 100, 10), 1, 0)).as("1000: on the limit")
+                .first().isInstanceOf(OrderReplaced.class);
+        assertThat(engine.process(new ReplaceOrder(order, 100, 9), 1, 0)).as("its one open order is not a new one")
+                .first().isInstanceOf(OrderReplaced.class);
+        assertThat(engine.process(new ReplaceOrder(order, 10, 100), 0)).as("the operator is not checked")
+                .first().isInstanceOf(OrderReplaced.class);
+        assertThat(engine.process(new ReplaceOrder(order, 10, 10), 1, 0)).first().isInstanceOf(OrderReplaced.class);
+
+        traderLimits(1, 7, NONE);
+        limit(2, 0, BUY, 100, 2);
+        limit(1, 7, SELL, 100, 2);                                              // trader 7 is short 2, its buy of 10
+        assertThat(engine.traderNetPosition(1, 7)).isEqualTo(-2);
+        traderLimits(1, 7, new MemberLimits(0, 0, 0, 0, 7));
+        assertThat(rejection(engine.process(new ReplaceOrder(order, 10, 10), 1, 0)))
+                .as("-2 + 10 over 7: the trader's position, not the member's").isEqualTo(RISK_POSITION);
+        assertThat(engine.process(new ReplaceOrder(order, 10, 9), 1, 0)).as("-2 + 9: on the limit")
+                .first().isInstanceOf(OrderReplaced.class);
+        assertThat(accepted(limit(1, 0, BUY, 10, 50))).as("the member's own new order: the member's limits only")
+                .isTrue();
+
+        engine.process(new SetMemberLimits(1, new MemberLimits(5, 0, 0, 0, 0)));
+        assertThat(rejection(engine.process(new ReplaceOrder(order, 10, 10), 1, 0))).as("the member's limits first")
+                .isEqualTo(RISK_ORDER_QUANTITY);
     }
 
     @Test

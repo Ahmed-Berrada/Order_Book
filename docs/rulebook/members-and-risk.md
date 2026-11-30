@@ -159,8 +159,11 @@ A trader's limits only narrow its member's: they never let through an order its 
 **RK-010: Trader checks.** After the checks of RK-002 for its member have passed, a new order of a trader other than
 `0` is rejected (and a replace refused) with `TRADER_SUSPENDED` if the trader is suspended (RK-012), then with the
 reasons of RK-002, in the order of RK-002, against the trader's limits, its open orders and its net position. So
-`MEMBER_SUSPENDED` and the member's limits come first. Orders of trader `0`, the member itself, are checked against
-the member's limits only, whichever trader's order a replace of trader `0` changes.
+`MEMBER_SUSPENDED` and the member's limits come first. New orders of trader `0`, the member itself, are checked against
+the member's limits only. A replace is checked against the trader of the order it changes, whoever sends it: a
+replace by trader `0` of an order of a trader other than `0` is checked against the member's limits, then refused
+with `TRADER_SUSPENDED` if that trader is suspended and with the reasons of RK-002 against that trader's limits, open
+orders and net position. A replace by member `0`, the operator, is not checked.
 
 **RK-011: Trader position.** On every trade the engine also adds the quantity to the net position of the buyer's
 trader and subtracts it from the seller's, for traders other than `0`. A trader's net position is used only for its
@@ -169,8 +172,9 @@ own limits. A trade between two traders of one member moves both traders' positi
 **RK-012: Trader kill switch.** `SuspendTrader(member, trader)` suspends the trader and cancels all its open
 orders: it emits `TraderSuspended(member, trader, cancelledOrders)`, then an `OrderCancelled` with reason
 `KILL_SWITCH` for each of its resting orders and parked stops, in order of order ID. The member's other traders and
-the member itself are not affected. While suspended, the trader's new orders and replaces are rejected
-(`TRADER_SUSPENDED`); its cancels and mass cancels are accepted. `ResumeTrader(member, trader)` ends the suspension:
+the member itself are not affected. While suspended, the trader's new orders and the replaces of its orders, by
+itself or by trader `0`, are rejected (`TRADER_SUSPENDED`); cancels of its orders and its mass cancels are accepted.
+`ResumeTrader(member, trader)` ends the suspension:
 `TraderResumed(member, trader)`. Suspending member `0`, trader `0` or a trader that is already suspended, or resuming
 one that is not suspended, is refused with `TraderCommandRejected(member, trader, INVALID_TRADER)`. Suspending the
 member (RK-004) cancels and blocks all its traders' orders too; resuming the member does not resume a suspended
