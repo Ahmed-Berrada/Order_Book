@@ -35,6 +35,9 @@ class ReadingTest(unittest.TestCase):
         records = read_records(io.StringIO(RECORDS))
         (limits,) = [r for r in records if r.record == "MEMBER_LIMITS_CHANGED"]
         self.assertEqual(limits.detail, "MemberLimits[maxOrderQuantity=5, maxOrderNotional=0]")         # quoted
+        (trader,) = [r for r in records if r.trader_id != 0]
+        self.assertEqual((trader.member_id, trader.trader_id, trader.record), (3, 5, "NEW_ORDER_REJECTED"))
+        self.assertEqual({r.counterparty_trader_id for r in records if r.record == "TRADE"}, {"0"})
 
     def test_refuses_another_file(self):
         with self.assertRaisesRegex(FormatError, "not a trade file"):
@@ -59,8 +62,12 @@ class ReadingTest(unittest.TestCase):
                 read_trades(io.StringIO(header + "\n" + line + "\n"))
         record_header = RECORDS.splitlines()[0]
         with self.assertRaisesRegex(FormatError, "records export line 2"):         # a trade names its maker
-            read_records(io.StringIO(record_header + "\n2026-11-26T09:00:00Z,PTX,2,4,2,2,TRADE,BUY,,,1000,100,1,,\n"))
+            read_records(io.StringIO(record_header + "\n2026-11-26T09:00:00Z,PTX,2,4,2,2,TRADE,BUY,,,1000,100,1,,,0,0\n"))
+        with self.assertRaisesRegex(FormatError, "records export line 2"):         # a trader is a number
+            read_records(io.StringIO(record_header + "\n2026-11-26T09:00:00Z,PTX,1,1,1,1,NEW_ORDER,,,,,,,,,x,\n"))
+        with self.assertRaisesRegex(FormatError, "17 fields"):                     # a version 9 export line
+            read_records(io.StringIO(record_header + "\n2026-11-26T09:00:00Z,PTX,1,1,1,1,NEW_ORDER,,,,,,,,\n"))
         with self.assertRaisesRegex(FormatError, "not a trade file"):              # not CSV a reader accepts
             read_trades(io.StringIO(TRADES.splitlines()[0] + "\n\"" + "x" * 200_000 + "\"\n"))
         with self.assertRaisesRegex(FormatError, "records export line 2"):
-            read_records(io.StringIO(record_header + "\nnow,PTX,1,1,1,1,NEW_ORDER,,,,,,,,\n"))
+            read_records(io.StringIO(record_header + "\nnow,PTX,1,1,1,1,NEW_ORDER,,,,,,,,,0,\n"))

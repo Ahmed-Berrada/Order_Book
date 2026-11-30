@@ -167,8 +167,10 @@ class CodecTest {
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("negative member");
         byte[] snapshotBytes = Codec.encodeSnapshot(new Codec.StoredSnapshot(0, new MatchingEngine(
                 CommandStream.INSTRUMENT).snapshot()));
-        assertThatThrownBy(() -> Codec.decodeSnapshot(withByte(snapshotBytes, snapshotBytes.length - 4, 0xFF)))
+        assertThatThrownBy(() -> Codec.decodeSnapshot(withByte(snapshotBytes, snapshotBytes.length - 8, 0xFF)))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("negative member count");
+        assertThatThrownBy(() -> Codec.decodeSnapshot(withByte(snapshotBytes, snapshotBytes.length - 4, 0xFF)))
+                .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("negative trader count");
     }
 
     @Test
@@ -201,7 +203,8 @@ class CodecTest {
         }
         byte[] entry = Codec.encodeEntry(new JournalEntry(1, 1, new SetPhase(TradingPhase.CALL)));
         for (int invalid : new int[] {0, 4, 99}) {
-            assertThatThrownBy(() -> Codec.decodeEntry(withByte(entry, entry.length - 1, invalid)))
+            // the phase is the last byte of the body, before the trader (8)
+            assertThatThrownBy(() -> Codec.decodeEntry(withByte(entry, entry.length - 9, invalid)))
                     .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("trading phase");
         }
         byte[] unknownCommand = withByte(entry, 24, 99);
@@ -232,9 +235,9 @@ class CodecTest {
 
     @Test
     void invalidSelfTradeModesAreCorruption() throws IOException {
-        // limit: 25 bytes of header (sequence, timestamp, member, type), side 1, price 8, quantity 8, tif 1, post-only 1, display 8, group 8, mode 1
+        // limit: 25 bytes of header (sequence, timestamp, member, type), side 1, price 8, quantity 8, tif 1, post-only 1, display 8, group 8, mode 1, trader 8
         byte[] limit = Codec.encodeEntry(new JournalEntry(1, 1, new LimitOrder(Side.BUY, 1, 1)));
-        assertThat(limit).hasSize(61);
+        assertThat(limit).hasSize(69);
         for (int invalid : new int[] {0, 4, 99}) {
             assertThatThrownBy(() -> Codec.decodeEntry(withByte(limit, 60, invalid)))
                     .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("self-trade mode");
@@ -256,10 +259,12 @@ class CodecTest {
     }
 
     @Test
-    void versionEightIsReadAndEarlierVersionsAreRefused() throws IOException {
+    void versionsEightAndNineAreReadAndEarlierVersionsAreRefused() throws IOException {
         byte[] valid = Codec.encodeHeader(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
-        assertThat(Codec.FORMAT_VERSION).isEqualTo((short) 9);
+        assertThat(Codec.FORMAT_VERSION).isEqualTo((short) 10);
         assertThat(Codec.decodeHeader(withByte(valid, 5, 8))).as("version 9 only adds codes")
+                .isEqualTo(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
+        assertThat(Codec.decodeHeader(withByte(valid, 5, 9))).as("version 10 adds codes and a trailing trader")
                 .isEqualTo(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
         assertCorrupt(withByte(valid, 5, 7), "version 7");
         assertCorrupt(withByte(valid, 5, 6), "version 6");
@@ -287,7 +292,7 @@ class CodecTest {
         byte[] valid = Codec.encodeHeader(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
 
         assertCorrupt(withByte(valid, 0, 0), "magic");
-        assertCorrupt(withByte(valid, 5, 10), "version");
+        assertCorrupt(withByte(valid, 5, 11), "version");
         assertCorrupt(withByte(valid, 6, 9), "kind");
         assertCorrupt(header(out -> {
             out.writeUTF("X");
@@ -323,7 +328,7 @@ class CodecTest {
         byte[] entry = Codec.encodeEntry(new JournalEntry(1, 1, new CancelOrder(1)));
         assertThatThrownBy(() -> Codec.decodeEntry(withByte(entry, 24, 99)))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("command type");
-        assertThatThrownBy(() -> Codec.decodeEntry(Arrays.copyOf(entry, entry.length - 1)))
+        assertThatThrownBy(() -> Codec.decodeEntry(Arrays.copyOf(entry, entry.length - 9)))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("shorter");
         assertThatThrownBy(() -> Codec.decodeEntry(Arrays.copyOf(entry, entry.length + 1)))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("trailing");
@@ -357,11 +362,12 @@ class CodecTest {
 
         assertThatThrownBy(() -> Codec.decodeSnapshot(notSnapshot))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("not a snapshot");
-        byte[] negativeStops = withByte(snapshot, snapshot.length - 17, 0xFF);
+        // from the end: the trader count (4), the member count (4), the reference price (8), the phase (1)
+        byte[] negativeStops = withByte(snapshot, snapshot.length - 21, 0xFF);
         assertThatThrownBy(() -> Codec.decodeSnapshot(negativeStops))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("negative stop count");
-        // the order count sits before the last trade price (8), the stop count (4), the phase (1) and the reference price (8) and the member count (4)
-        byte[] negativeCount = withByte(snapshot, snapshot.length - 29, 0xFF);
+        // the order count sits before the last trade price (8), the stop count (4), the phase (1), the reference price (8), the member count (4) and the trader count (4)
+        byte[] negativeCount = withByte(snapshot, snapshot.length - 33, 0xFF);
         assertThatThrownBy(() -> Codec.decodeSnapshot(negativeCount))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("negative");
     }

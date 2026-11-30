@@ -70,16 +70,16 @@ class RecordsExportTest {
         assertThat(lines.getFirst()).isEqualTo(RecordsExport.HEADER);
         assertThat(lines).contains(
                 "2025-10-08T08:00:00Z,JRNL,1,1,7,,MEMBER_LIMITS_CHANGED,,,,,,,,\"MemberLimits[maxOrderQuantity=50,"
-                        + " maxOrderNotional=0, priceCollarBps=0, maxOpenOrders=0, maxNetPosition=0]\"",
-                "2025-10-08T08:00:00.000001Z,JRNL,2,2,8,1,NEW_ORDER,SELL,LIMIT,GTC,100,5,,,",
-                "2025-10-08T08:00:00.000001Z,JRNL,2,3,8,1,ORDER_RESTED,SELL,,,100,5,,,",
-                "2025-10-08T08:00:00.000002Z,JRNL,3,4,7,2,NEW_ORDER,BUY,LIMIT,GTC,100,3,,,",
-                "2025-10-08T08:00:00.000002Z,JRNL,3,5,7,2,TRADE,BUY,,,100,3,1,8,",
-                "2025-10-08T08:00:00.000003Z,JRNL,4,6,7,3,NEW_ORDER_REJECTED,,,,,,,,RISK_ORDER_QUANTITY",
-                "2025-10-08T08:00:00.000004Z,JRNL,5,7,8,1,ORDER_REPLACED,SELL,,,101,2,,,priority lost",
-                "2025-10-08T08:00:00.000005Z,JRNL,6,9,8,1,ORDER_CANCELLED,,,,,2,,,CLIENT_REQUEST",
-                "2025-10-08T08:00:00.000006Z,JRNL,7,10,8,99,CANCEL_REJECTED,,,,,,,,UNKNOWN_ORDER",
-                "2025-10-08T08:00:00.000007Z,JRNL,8,11,7,4,NEW_ORDER_REJECTED,,,,,,,,NO_LIQUIDITY");
+                        + " maxOrderNotional=0, priceCollarBps=0, maxOpenOrders=0, maxNetPosition=0]\",0,",
+                "2025-10-08T08:00:00.000001Z,JRNL,2,2,8,1,NEW_ORDER,SELL,LIMIT,GTC,100,5,,,,0,",
+                "2025-10-08T08:00:00.000001Z,JRNL,2,3,8,1,ORDER_RESTED,SELL,,,100,5,,,,0,",
+                "2025-10-08T08:00:00.000002Z,JRNL,3,4,7,2,NEW_ORDER,BUY,LIMIT,GTC,100,3,,,,0,",
+                "2025-10-08T08:00:00.000002Z,JRNL,3,5,7,2,TRADE,BUY,,,100,3,1,8,,0,0",
+                "2025-10-08T08:00:00.000003Z,JRNL,4,6,7,3,NEW_ORDER_REJECTED,,,,,,,,RISK_ORDER_QUANTITY,0,",
+                "2025-10-08T08:00:00.000004Z,JRNL,5,7,8,1,ORDER_REPLACED,SELL,,,101,2,,,priority lost,0,",
+                "2025-10-08T08:00:00.000005Z,JRNL,6,9,8,1,ORDER_CANCELLED,,,,,2,,,CLIENT_REQUEST,0,",
+                "2025-10-08T08:00:00.000006Z,JRNL,7,10,8,99,CANCEL_REJECTED,,,,,,,,UNKNOWN_ORDER,0,",
+                "2025-10-08T08:00:00.000007Z,JRNL,8,11,7,4,NEW_ORDER_REJECTED,,,,,,,,NO_LIQUIDITY,0,");
         assertThat(lines).anyMatch(l -> l.contains(",STOP_PARKED,BUY,,,120,2,"));
         assertThat(lines).anyMatch(l -> l.contains(",NEW_ORDER,BUY,STOP_LIMIT,,130,2,,,stop price 120"));
         assertThat(lines).anyMatch(l -> l.contains(",7,,MEMBER_SUSPENDED,,,,,1,,,"));
@@ -106,9 +106,9 @@ class RecordsExportTest {
         assertThat(run(directory.toString())).isZero();
 
         assertThat(lines()).anyMatch(l -> l.contains(",7,,TRADER_LIMITS_CHANGED,,,,,,,,\"MemberLimits[maxOrderQuantity=5,"))
-                .anyMatch(l -> l.contains(",7,,TRADER_SUSPENDED,,,,,0,,,"))
-                .anyMatch(l -> l.contains(",7,,TRADER_RESUMED,,,,,,,,"))
-                .anyMatch(l -> l.contains(",7,,TRADER_COMMAND_REJECTED,,,,,,,,INVALID_TRADER"));
+                .anyMatch(l -> l.endsWith(",7,,TRADER_SUSPENDED,,,,,0,,,,3,"))
+                .anyMatch(l -> l.endsWith(",7,,TRADER_RESUMED,,,,,,,,,3,"))
+                .anyMatch(l -> l.endsWith(",7,,TRADER_COMMAND_REJECTED,,,,,,,,INVALID_TRADER,3,"));
     }
 
     @Test
