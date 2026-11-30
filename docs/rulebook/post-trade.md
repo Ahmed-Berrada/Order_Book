@@ -97,3 +97,15 @@ report that can be sent once the member's data is added. With no trade to report
 
 **TR-004: Repeatable.** The same journals and reference data give byte-identical reports, in the order of the
 trades, and producing them never writes to a journal (PT-010).
+
+**TR-005: Execution and decision within the firm.** Each side of a trade carries the trader who entered its order
+(MB-005). A reported side entered by a trader other than `0` names who executed it within the firm (RTS 22 field
+59, `ExctgPrsn`), from the trader's reference data: a person, identified by a `CONCAT` code (nationality, birth date,
+then the first five letters of the first name and of the surname, padded with `#`), a national identifier (`NIDN`)
+or a passport number (`CCPT`), with the country of its branch (field 60); or an algorithm, by its code. If the
+reference data mark the trader as taking the investment decision, the same person or algorithm is also the decision
+maker within the firm (fields 57 and 58, `InvstmtDcsnPrsn`). A side of trader `0`, the member itself, leaves fields
+57 to 60 out, as one of a trader not so marked leaves out 57 and 58; the tool lists them with the other fields left
+out (TR-003). If a trader other than `0` of a reported member has no reference data, or its data are not exactly one
+person or one algorithm with each code checked against its standard, nothing is written and the tool says why, as
+for TR-002. A person's code is personal data: messages name the member's and the trader's IDs, never the code.
