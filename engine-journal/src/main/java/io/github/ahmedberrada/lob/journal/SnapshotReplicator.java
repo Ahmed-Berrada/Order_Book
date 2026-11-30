@@ -247,7 +247,6 @@ final class SnapshotReplicator implements AutoCloseable {
 
     private void sendEvents(ReplicationLink current, long from, long to) throws IOException {
         Path file = directory.resolve(JournaledEngine.EVENTS_FILE);
-        long started = System.nanoTime();
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
             for (long offset = from; offset < to; ) {
                 ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(Replication.MAX_DATA_BYTES, to - offset));
@@ -262,19 +261,18 @@ final class SnapshotReplicator implements AutoCloseable {
                     out.write(buffer.array());
                 }));
                 offset += buffer.capacity();
-                pace(current, started, offset - from);
+                pace(current, buffer.capacity());
             }
         }
     }
 
-    /** Waits until {@code sent} bytes are no faster than {@link #eventsBytesPerSecond} since {@code started}. */
-    private void pace(ReplicationLink current, long started, long sent) throws IOException {
-        long due = started + (long) (sent * 1e9 / eventsBytesPerSecond);
-        long wait = due - System.nanoTime();
-        if (wait <= 0) {
-            return;
-        }
-        current.flush();                            // what is due goes now, not after the wait
+    /**
+     * Waits the time {@code sent} bytes take at {@link #eventsBytesPerSecond}, after sending them: the rate is never
+     * exceeded, without reading a clock here (only the {@link TimeSource} does).
+     */
+    private void pace(ReplicationLink current, long sent) throws IOException {
+        long wait = (long) (sent * 1e9 / eventsBytesPerSecond);
+        current.flush();                            // what is sent goes now, not after the wait
         try {
             Thread.sleep(Duration.ofNanos(wait));
         } catch (InterruptedException e) {
