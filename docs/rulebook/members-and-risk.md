@@ -135,7 +135,8 @@ A member's traders share its credit limit: what each of them has at stake counts
 `process(command, member, trader)` processes a command on behalf of a trader of a member; `process(command, member)`
 is `process(command, member, 0)`, and trader `0` is the member itself. A negative trader ID, or a trader other than
 `0` for member `0`, is not accepted (the call throws). Everything that applies to a member applies to all its traders:
-its limits and checks (RK-002), its suspension (RK-004), its position (RK-003) and its credit limit (RK-008).
+its limits and checks (RK-002), its suspension (RK-004), its position (RK-003), its restricted instruments (RK-007),
+its credit limit (RK-008) and its throttles (OE-008 to OE-010), which its traders share.
 
 **MB-006: Attribution to traders.** A resting order and a parked stop order keep the trader that entered them,
 through replaces and releases. `TradeExecuted` carries `takerTraderId` and `makerTraderId`, and `MassCancelled` the
