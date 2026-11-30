@@ -352,7 +352,7 @@ public final class ReplicaServer implements Closeable {
             link.refuse("no command journal of " + symbol + " here: its commands connect first");
             return;
         }
-        String fenced = snapshotFence(directory, term);
+        String fenced = snapshotFence(symbol, directory, term);
         if (fenced != null) {
             link.refuse(fenced);
             return;
@@ -378,7 +378,7 @@ public final class ReplicaServer implements Closeable {
         try (ReplicaSnapshots snapshots = new ReplicaSnapshots(directory,
                 () -> confirmed.getOrDefault(symbol, 0L), () -> {
                     try {
-                        return snapshotFence(directory, term);
+                        return snapshotFence(symbol, directory, term);
                     } catch (IOException e) {
                         return "the term cannot be read: " + e.getMessage();
                     }
@@ -391,8 +391,11 @@ public final class ReplicaServer implements Closeable {
         }
     }
 
-    /** Why a primary of this term may not send snapshots, or null: its term must be the one its commands took up. */
-    private String snapshotFence(Path directory, long term) throws IOException {
+    /**
+     * Why a primary of this term may not send snapshots, or null: its term must be the one its commands took up, and
+     * the instrument's command connection must be held, at that term (ADR-0028 §6).
+     */
+    private String snapshotFence(String symbol, Path directory, long term) throws IOException {
         synchronized (terms) {
             long standbyTerm = Math.max(Replication.term(root), Replication.term(directory));
             if (term < standbyTerm) {
@@ -400,6 +403,10 @@ public final class ReplicaServer implements Closeable {
             }
             if (term > Replication.term(directory)) {
                 return "snapshots at term " + term + " before the commands: its commands connect first";
+            }
+            Holder commands = holders.get(symbol);
+            if (commands == null || commands.term() != term) {
+                return "no command connection of " + symbol + " at term " + term + ": its commands connect first";
             }
             return null;
         }

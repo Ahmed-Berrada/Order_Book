@@ -39,9 +39,14 @@ class SnapshotReplicationTest {
 
     private final ManualClock clock = new ManualClock(1_759_910_400_000_000L);
     private ReplicaServer standby;
+    /** Command connections a test opened itself. */
+    private final List<ReplicationLink> held = new java.util.ArrayList<>();
 
     @AfterEach
     void stop() throws IOException {
+        for (ReplicationLink link : held) {
+            link.close();
+        }
         if (standby != null) {
             standby.close();
         }
@@ -311,20 +316,23 @@ class SnapshotReplicationTest {
 
     // The protocol, spoken to the standby directly, as an attacker or a broken primary would.
 
-    /** A command connection that leaves {@code bytes} of commands confirmed on the standby. */
-    private void commands(String symbol, long term, byte[] bytes) throws IOException {
-        try (ReplicationLink link = ReplicationLink.asPrimary(new Socket("127.0.0.1", standby.port()), SECRET, symbol,
-                term)) {
-            assertThat(link.receive().type()).isEqualTo(Replication.WELCOME);
-            link.send(Replication.DATA, ReplicationLink.body(out -> {
-                out.writeByte(0);
-                out.writeLong(Replication.size(standbyRoot.resolve(symbol).resolve(JournaledEngine.COMMANDS_FILE)));
-                out.write(bytes);
-            }));
-            link.send(Replication.SYNC, ReplicationLink.body(out -> out.writeLong(1)));
-            link.flush();
-            assertThat(link.receive().type()).isEqualTo(Replication.ACK);
-        }
+    /**
+     * A command connection that leaves {@code bytes} of commands confirmed on the standby, and stays open, as a
+     * primary's does: snapshots are accepted only beside it (ADR-0028 §6).
+     */
+    private ReplicationLink commands(String symbol, long term, byte[] bytes) throws IOException {
+        ReplicationLink link = ReplicationLink.asPrimary(new Socket("127.0.0.1", standby.port()), SECRET, symbol, term);
+        held.add(link);
+        assertThat(link.receive().type()).isEqualTo(Replication.WELCOME);
+        link.send(Replication.DATA, ReplicationLink.body(out -> {
+            out.writeByte(0);
+            out.writeLong(Replication.size(standbyRoot.resolve(symbol).resolve(JournaledEngine.COMMANDS_FILE)));
+            out.write(bytes);
+        }));
+        link.send(Replication.SYNC, ReplicationLink.body(out -> out.writeLong(1)));
+        link.flush();
+        assertThat(link.receive().type()).isEqualTo(Replication.ACK);
+        return link;
     }
 
     private ReplicationLink snapshots(String symbol, long term) throws IOException {
@@ -425,6 +433,33 @@ class SnapshotReplicationTest {
         }
         assertThat(SnapshotStore.newestFirst(directory)).as("reset: they needed the old events").isEmpty();
         assertThat(Replication.size(directory.resolve(JournaledEngine.EVENTS_FILE))).isZero();
+    }
+
+    @Test
+    @Rulebook({"RS-016", "RS-018"})
+    void snapshotsAreAcceptedOnlyBesideTheCommandConnectionAtTheirTerm() throws Exception {
+        Path directory = Files.createDirectories(standbyRoot.resolve("AAPL"));
+        Files.write(directory.resolve(JournaledEngine.COMMANDS_FILE), new byte[3]);  // held, from an earlier primary
+        startStandby();
+        assertThat(refusal("AAPL", 1)).as("no command connection").isEqualTo("the standby refused: no command "
+                + "connection of AAPL at term 1: its commands connect first");
+
+        ReplicationLink commands = commands("AAPL", 1, new byte[] {1, 2, 3});
+        ReplicationLink link = snapshots("AAPL", 1);
+        assertThat(offer(link, 5, 100, 0, new byte[] {1}).type()).as("beside it").isEqualTo(Replication.DECLINE);
+        commands.close();                                               // its primary stopped, or lost the link
+        String refused = null;
+        for (long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos(); refused == null; ) {
+            assertThat(System.nanoTime()).as("refused within 20 s").isLessThan(deadline);
+            try {
+                assertThat(offer(link, 5, 100, 0, new byte[] {1}).type()).isEqualTo(Replication.DECLINE);
+            } catch (IOException e) {
+                refused = e.getMessage();
+            }
+        }
+        link.close();
+        assertThat(refused).as("each offer checks it again").isEqualTo("the standby refused: no command connection "
+                + "of AAPL at term 1: its commands connect first");
     }
 
     @Test
