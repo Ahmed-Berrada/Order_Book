@@ -52,7 +52,7 @@ own; totals are sums of rounded fees, so a statement always equals the sum of it
 **PT-008: Consistency.** The output is produced only from journals that agree with each other and only if
 it balances; otherwise nothing is printed and the tool reports why.
 
-- Every event batch belongs to the command of its sequence number, with the same timestamp and member, and
+- Every event batch belongs to the command of its sequence number, with the same timestamp, member and trader, and
   there is one batch per command: an event journal copied from another day or directory, or one that has
   not yet recorded every command's events (RS-007), is refused.
 - For each trade date, the quantity bought equals the quantity sold and the notional bought equals the

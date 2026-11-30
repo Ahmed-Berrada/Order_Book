@@ -17,8 +17,8 @@ import quickfix.SessionSettings;
 import quickfix.ThreadedSocketAcceptor;
 
 /**
- * The FIX acceptor: one session per member, persistent sequence numbers, messages validated against
- * the FIX 4.4 data dictionary (ADR-0006).
+ * The FIX acceptor: one session per member or trader of a member, persistent sequence numbers, messages validated
+ * against the FIX 4.4 data dictionary (ADR-0006).
  */
 public final class FixGateway implements AutoCloseable {
 
@@ -50,11 +50,15 @@ public final class FixGateway implements AutoCloseable {
         List<SessionID> dropCopies = config.dropCopyCompIds().stream()
                 .map(target -> new SessionID(BEGIN_STRING, config.senderCompId(), target)).toList();
         Map<SessionID, SelfTradeInstruction> selfTrade = new HashMap<>();
+        Map<SessionID, Long> traders = new HashMap<>();
         for (String member : config.memberCompIds()) {
-            selfTrade.put(new SessionID(BEGIN_STRING, config.senderCompId(), member), new SelfTradeInstruction(
-                    config.memberId(member), config.selfTradeMode()));
+            SessionID session = new SessionID(BEGIN_STRING, config.senderCompId(), member);
+            selfTrade.put(session, new SelfTradeInstruction(config.memberId(member), config.selfTradeMode()));
+            if (config.traderId(member) != 0) {
+                traders.put(session, config.traderId(member));                   // MB-005
+            }
         }
-        FixApplication application = new FixApplication(service, dropCopies, selfTrade, authenticator);
+        FixApplication application = new FixApplication(service, dropCopies, selfTrade, traders, authenticator);
         service.addListener(application);
         ThreadedSocketAcceptor acceptor = new ThreadedSocketAcceptor(application, new FileStoreFactory(settings),
                 settings, new SLF4JLogFactory(settings), new DefaultMessageFactory());

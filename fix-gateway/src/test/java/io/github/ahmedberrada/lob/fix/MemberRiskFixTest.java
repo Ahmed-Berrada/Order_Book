@@ -90,7 +90,7 @@ class MemberRiskFixTest {
         assertThat(venue.service.restingQuantity("AAPL", 1).join()).isZero();
     }
 
-    private static Message massCancel(String clOrdId, char type, String symbol, Character side) {
+    static Message massCancel(String clOrdId, char type, String symbol, Character side) {
         OrderMassCancelRequest request = new OrderMassCancelRequest();
         request.setString(ClOrdID.FIELD, clOrdId);
         request.setChar(MassCancelRequestType.FIELD, type);

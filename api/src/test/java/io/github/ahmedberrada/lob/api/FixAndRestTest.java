@@ -98,6 +98,37 @@ class FixAndRestTest {
         }
     }
 
+    @Test
+    @Rulebook({"AC-016", "SP-001", "RK-009"})
+    void aTradersFixSessionActsForTheTraderUnderItsMembersGroup() throws Exception {
+        int fixPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            fixPort = socket.getLocalPort();
+        }
+        try (ConfigurableApplicationContext venue = new SpringApplicationBuilder(LobEngineApplication.class)
+                .run("--server.port=0", "--lob.data-directory=" + directory.resolve("venue"), "--lob.fsync=OS",
+                        "--lob.security.enabled=false", "--lob.fix.enabled=true", "--lob.fix.port=" + fixPort,
+                        "--lob.binary-feed.enabled=false", "--lob.fix.members[0]=MEMBER1", "--lob.fix.members[1]=T7",
+                        "--lob.members[0].id=1", "--lob.members[0].name=Alpha", "--lob.members[0].fix-comp-ids[0]=MEMBER1",
+                        "--lob.members[0].traders[0].id=7", "--lob.members[0].traders[0].name=desk-7",
+                        "--lob.members[0].traders[0].fix-comp-ids[0]=T7",
+                        "--lob.members[0].traders[0].limits.max-order-quantity=5");
+                FixTestClient desk = new FixTestClient("MEMBER1", fixPort, directory.resolve("client")).logon();
+                FixTestClient trader = new FixTestClient("T7", fixPort, directory.resolve("client")).logon()) {
+
+            trader.send(Orders.limit("S-1", Side.SELL, "185.30", "6"));
+            assertThat(field(trader.next(), Text.FIELD)).as("the trader's own limit").isEqualTo("RISK_ORDER_QUANTITY");
+            trader.send(Orders.limit("S-2", Side.SELL, "185.30", "5"));
+            assertThat(field(trader.next(), ExecType.FIELD)).isEqualTo("0");
+
+            desk.send(Orders.limit("B-1", Side.BUY, "185.30", "6"));
+            assertThat(field(desk.next(), ExecType.FIELD)).as("the member itself: no trader limit").isEqualTo("0");
+            assertThat(field(desk.next(), Text.FIELD)).as("one member, one group").isEqualTo("SELF_TRADE_PREVENTION");
+            assertThat(rest(venue, "GET", "/api/v1/members/1/traders/7", null).body())
+                    .contains("\"maxOrderQuantity\":5");
+        }
+    }
+
     private static HttpResponse<String> rest(ConfigurableApplicationContext venue, String method, String path,
             String json) throws Exception {
         int port = ((WebServerApplicationContext) venue).getWebServer().getPort();

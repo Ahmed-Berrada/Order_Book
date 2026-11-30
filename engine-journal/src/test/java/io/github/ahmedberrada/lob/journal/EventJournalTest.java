@@ -128,7 +128,22 @@ class EventJournalTest {
         copy(other, directory, JournaledEngine.EVENTS_FILE);
         try (EventJournal journal = EventJournal.open(directory)) {
             assertThatThrownBy(journal::next).isInstanceOf(JournalCorruptedException.class)
-                    .hasMessageContaining("timestamp or member differs");
+                    .hasMessageContaining("timestamp, member or trader differs");
+        }
+    }
+
+    @Test
+    @Rulebook({"PT-008", "MB-005"})
+    void anEventBatchOfAnotherTraderIsRefused() throws IOException {
+        try (JournaledEngine engine = JournaledEngine.open(other, CommandStream.INSTRUMENT, NO_SNAPSHOTS,
+                new ManualClock(1_000))) {
+            engine.process(new LimitOrder(Side.SELL, 100, 2), 5, 7);         // the same member, another trader
+        }
+        write(directory, CommandStream.INSTRUMENT, 1);
+        copy(other, directory, JournaledEngine.EVENTS_FILE);
+        try (EventJournal journal = EventJournal.open(directory)) {
+            assertThatThrownBy(journal::next).isInstanceOf(JournalCorruptedException.class)
+                    .hasMessageContaining("timestamp, member or trader differs");
         }
     }
 

@@ -45,5 +45,11 @@ public enum RejectReason {
     /** A member limit is negative, or the command names member 0 (RK-001). */
     INVALID_MEMBER_LIMITS,
     /** Suspending member 0 or a suspended member, or resuming one that is not suspended (RK-004, RK-005). */
-    INVALID_MEMBER
+    INVALID_MEMBER,
+    /** The trader is suspended (RK-010, RK-012). */
+    TRADER_SUSPENDED,
+    /** A trader limit is negative, or the command names member 0 or trader 0 (RK-009). */
+    INVALID_TRADER_LIMITS,
+    /** Suspending member 0, trader 0 or a suspended trader, or resuming one that is not suspended (RK-012). */
+    INVALID_TRADER
 }

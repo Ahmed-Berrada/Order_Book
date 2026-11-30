@@ -184,9 +184,25 @@ public final class MatchingService implements AutoCloseable {
      * throttles apply, and the journal records who sent the command (MB-001, RK-002, OE-008, OE-009).
      */
     public CompletableFuture<EventBatch> submit(String symbol, Command command, long memberId, Object context) {
+        return submit(symbol, command, memberId, 0, context);
+    }
+
+    /**
+     * Like {@link #submit(String, Command, long, Object)}, on behalf of a trader of a member (MB-005): the trader's
+     * limits apply after the member's (RK-010), and the journal records the trader with the command. Trader 0 is the
+     * member itself. Restrictions, credit and throttles stay the member's (RK-007, RK-008, OE-008 to OE-010).
+     *
+     * @throws IllegalArgumentException if the member or trader ID is negative, or a trader other than 0 is named
+     *                                  for member 0
+     */
+    public CompletableFuture<EventBatch> submit(String symbol, Command command, long memberId, long traderId,
+            Object context) {
         Objects.requireNonNull(command, "command");
         if (memberId < 0) {
             throw new IllegalArgumentException("member ID must not be negative: " + memberId);
+        }
+        if (traderId < 0 || (memberId == 0 && traderId != 0)) {
+            throw new IllegalArgumentException("invalid trader " + traderId + " of member " + memberId);
         }
         return withWorker(symbol, worker -> {
             if (entersOrder(command) && restricted.getOrDefault(memberId, java.util.Set.of()).contains(symbol)) {
@@ -208,7 +224,7 @@ public final class MatchingService implements AutoCloseable {
                 }
                 return CompletableFuture.failedFuture(refusal);
             }
-            CompletableFuture<EventBatch> result = worker.submit(command, memberId, context, reservation);
+            CompletableFuture<EventBatch> result = worker.submit(command, memberId, traderId, context, reservation);
             if (result.isCompletedExceptionally()) {
                 throttles.release(symbol, command, memberId);    // refused before the queue: not a message
             }

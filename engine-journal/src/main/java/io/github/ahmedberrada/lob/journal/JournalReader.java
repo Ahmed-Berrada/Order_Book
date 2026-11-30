@@ -14,7 +14,7 @@ final class JournalReader<T> implements Closeable {
 
     @FunctionalInterface
     private interface Decoder<T> {
-        T decode(byte[] payload) throws JournalCorruptedException;
+        T decode(byte[] payload, short fileVersion) throws JournalCorruptedException;
     }
 
     @FunctionalInterface
@@ -27,6 +27,7 @@ final class JournalReader<T> implements Closeable {
     private final Decoder<T> decoder;
     private final Field<T> sequenceOf;
     private final Field<T> timestampOf;
+    private short version;              // of the file's header: how strictly its records are read
     private long lastSequence;
     private long lastTimestampMicros;
 
@@ -68,10 +69,12 @@ final class JournalReader<T> implements Closeable {
         if (header == null) {
             return null;
         }
-        Codec.Header decoded = Codec.decodeHeader(header);
+        Codec.VersionedHeader versioned = Codec.decodeVersionedHeader(header);
+        Codec.Header decoded = versioned.header();
         if (decoded.kind() != kind) {
             throw new JournalCorruptedException(file + " is a " + decoded.kind() + " file, expected " + kind);
         }
+        version = versioned.version();
         return decoded.instrument();
     }
 
@@ -89,7 +92,7 @@ final class JournalReader<T> implements Closeable {
         if (payload == null) {
             return null;
         }
-        T record = decoder.decode(payload);
+        T record = decoder.decode(payload, version);
         long sequence = sequenceOf.of(record);
         if (sequence != lastSequence + 1) {
             throw new JournalCorruptedException("sequence " + sequence + " follows " + lastSequence);

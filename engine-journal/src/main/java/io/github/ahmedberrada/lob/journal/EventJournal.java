@@ -11,8 +11,8 @@ import java.util.Arrays;
  * Read-only access to the events an instrument recorded, for tools outside this module (post-trade,
  * ADR-0019). It reads the journals as they are and never writes to them.
  *
- * <p>Every batch must belong to the command of the same sequence number: the same timestamp and the same
- * member. An event journal copied from another directory or another day is refused, not read.
+ * <p>Every batch must belong to the command of the same sequence number: the same timestamp, the same
+ * member and the same trader (MB-005). An event journal copied from another directory or another day is refused, not read.
  *
  * <p>The event journal can lag behind the command journal: after a crash, until recovery regenerates the
  * missing batches (RS-007), or for an instant while the venue appends. Reading it then would silently miss
@@ -26,16 +26,18 @@ public final class EventJournal implements Closeable {
     private final Instrument instrument;
     private final long[] timestamps;
     private final long[] members;
+    private final long[] traders;
     private final long commands;
     private long lastCommandSequence;
 
     private EventJournal(Path directory, JournalReader<EventBatch> events, Instrument instrument, long[] timestamps,
-            long[] members, long commands) {
+            long[] members, long[] traders, long commands) {
         this.directory = directory;
         this.events = events;
         this.instrument = instrument;
         this.timestamps = timestamps;
         this.members = members;
+        this.traders = traders;
         this.commands = commands;
     }
 
@@ -56,6 +58,7 @@ public final class EventJournal implements Closeable {
             Instrument instrument;
             long[] timestamps = new long[1024];
             long[] members = new long[1024];
+            long[] traders = new long[1024];
             int count = 0;
             try (JournalReader<JournalEntry> reader = JournalReader.commands(commandsFile)) {
                 instrument = reader.instrument();
@@ -63,9 +66,11 @@ public final class EventJournal implements Closeable {
                     if (count == timestamps.length) {
                         timestamps = Arrays.copyOf(timestamps, count * 2);
                         members = Arrays.copyOf(members, count * 2);
+                        traders = Arrays.copyOf(traders, count * 2);
                     }
                     timestamps[count] = entry.timestampMicros();
                     members[count] = entry.memberId();
+                    traders[count] = entry.traderId();
                     count++;
                 }
             }
@@ -73,7 +78,7 @@ public final class EventJournal implements Closeable {
                 throw new JournalCorruptedException("the event journal of " + instrumentDirectory + " belongs to "
                         + events.instrument() + ", not " + instrument);
             }
-            return new EventJournal(instrumentDirectory, events, instrument, timestamps, members, count);
+            return new EventJournal(instrumentDirectory, events, instrument, timestamps, members, traders, count);
         } catch (IOException | RuntimeException e) {
             events.close();
             throw e;
@@ -105,9 +110,10 @@ public final class EventJournal implements Closeable {
                         + sequence + " but the command journal ends at " + commands);
             }
             int index = (int) (sequence - 1);
-            if (batch.timestampMicros() != timestamps[index] || batch.memberId() != members[index]) {
+            if (batch.timestampMicros() != timestamps[index] || batch.memberId() != members[index]
+                    || batch.traderId() != traders[index]) {
                 throw new JournalCorruptedException("the event batch of command " + sequence + " in " + directory
-                        + " does not belong to that command: its timestamp or member differs");
+                        + " does not belong to that command: its timestamp, member or trader differs");
             }
             lastCommandSequence = sequence;
             return batch;

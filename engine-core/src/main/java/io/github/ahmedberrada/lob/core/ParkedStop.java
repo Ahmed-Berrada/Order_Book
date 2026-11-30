@@ -2,14 +2,25 @@ package io.github.ahmedberrada.lob.core;
 
 import java.util.Objects;
 
-/** A stop order waiting for its trigger, as captured in an {@link EngineSnapshot} (ST-008). */
+/**
+ * A stop order waiting for its trigger, as captured in an {@link EngineSnapshot} (ST-008).
+ *
+ * @param memberId the member that entered it (MB-002)
+ * @param traderId the trader of that member that entered it, 0 for the member itself (MB-006)
+ */
 public record ParkedStop(
         long orderId, Side side, long stopPriceTicks, long limitPriceTicks, long quantity, SelfTradeInstruction selfTrade,
-        long memberId) {
+        long memberId, long traderId) {
 
     public ParkedStop {
         Objects.requireNonNull(side, "side");
         Objects.requireNonNull(selfTrade, "selfTrade");
+    }
+
+    /** A stop of a member itself, trader 0. */
+    public ParkedStop(long orderId, Side side, long stopPriceTicks, long limitPriceTicks, long quantity,
+            SelfTradeInstruction selfTrade, long memberId) {
+        this(orderId, side, stopPriceTicks, limitPriceTicks, quantity, selfTrade, memberId, 0);
     }
 
     /** A stop of member 0. */

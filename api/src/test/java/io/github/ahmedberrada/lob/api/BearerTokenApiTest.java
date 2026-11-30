@@ -104,6 +104,8 @@ class BearerTokenApiTest {
         registry.add("lob.instruments[0].max-price", () -> "100000.00");
         registry.add("lob.members[0].id", () -> "1");
         registry.add("lob.members[0].name", () -> "Alpha");
+        registry.add("lob.members[0].traders[0].id", () -> "7");
+        registry.add("lob.members[0].traders[0].name", () -> "desk-7");
         registry.add("lob.members[1].id", () -> "2");
         registry.add("lob.members[1].name", () -> "Beta");
     }
@@ -162,6 +164,55 @@ class BearerTokenApiTest {
         assertThat(order(admin, "999")).as("an admin naming no member of the venue").hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(order(admin, "2")).hasStatus(HttpStatus.CREATED);
         assertThat(order(admin, "0")).as("the operator, explicitly").hasStatus(HttpStatus.CREATED);
+    }
+
+    @Test
+    @Rulebook({"AC-016", "RK-013"})
+    void aTokenNamingATraderActsForThatTraderOfItsMemberOnly() {
+        String trader = token(c -> c.claim("lob_trader", 7));
+        assertThat(order(token(c -> { }), null)).as("the member itself").hasStatus(HttpStatus.CREATED);
+        assertThat(order(trader, null)).hasStatus(HttpStatus.CREATED);
+        assertThat(mvc.post().uri(AAPL + "/orders").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + trader).header("X-Trader-Id", "0")
+                .content("{\"side\":\"BUY\",\"type\":\"LIMIT\",\"price\":\"10.00\",\"quantity\":1}"))
+                .as("not its member's own orders").hasStatus(HttpStatus.FORBIDDEN);
+        assertThat(mvc.delete().uri(AAPL + "/orders").header(HttpHeaders.AUTHORIZATION, "Bearer " + trader))
+                .hasStatusOk().bodyJson().isLenientlyEqualTo("{\"cancelledOrders\":1}");
+
+        assertThat(order(token(c -> c.claim("lob_trader", 8)), null)).as("no trader 8 under member 1")
+                .hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(order(token(c -> c.claim("lob_member", 2).claim("lob_trader", 7)), null))
+                .as("trader 7 is member 1's").hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(order(token(c -> c.claim("lob_trader", "7x")), null)).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(order(token(c -> c.claim("lob_roles", List.of("ADMIN")).claim("lob_trader", 7)), "1"))
+                .as("an admin token acts for no trader").hasStatus(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    @Rulebook("AC-016")
+    void aTraderClaimOfZeroIsTheMemberItself() {
+        for (Object zero : List.of(0, "0")) {
+            String member = token(c -> c.claim("lob_trader", zero));
+            assertThat(order(member, null)).as("trader 0, %s", zero).hasStatus(HttpStatus.CREATED);
+            assertThat(orderFor(member, "0")).as("the header may name trader 0").hasStatus(HttpStatus.CREATED);
+            assertThat(orderFor(member, "7")).as("not one of its traders").hasStatus(HttpStatus.FORBIDDEN);
+            assertThat(mvc.get().uri("/api/v1/members/1").header(HttpHeaders.AUTHORIZATION,
+                    "Bearer " + token(c -> c.claim("lob_roles", List.of("ADMIN")).claim("lob_member", null)
+                            .claim("lob_trader", zero)))).as("harmless on an admin token").hasStatus(HttpStatus.OK);
+            assertThat(order(token(c -> c.claim("lob_roles", List.of("READ")).claim("lob_member", null)
+                    .claim("lob_trader", zero)), null)).as("harmless on a token without a member: it may not trade")
+                    .hasStatus(HttpStatus.FORBIDDEN);
+        }
+        for (Object invalid : List.of(-1, "-1", "00", "-0", " 0", 1.5)) {
+            assertThat(order(token(c -> c.claim("lob_trader", invalid)), null)).as("trader claim %s", invalid)
+                    .hasStatus(HttpStatus.UNAUTHORIZED);
+        }
+    }
+
+    private MvcTestResult orderFor(String token, String traderHeader) {
+        return mvc.post().uri(AAPL + "/orders").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).header("X-Trader-Id", traderHeader)
+                .content("{\"side\":\"BUY\",\"type\":\"LIMIT\",\"price\":\"10.00\",\"quantity\":1}").exchange();
     }
 
     @Test

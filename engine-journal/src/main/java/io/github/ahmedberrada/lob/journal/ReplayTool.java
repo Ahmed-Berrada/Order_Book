@@ -94,10 +94,11 @@ public final class ReplayTool {
             long verified = 0;
             JournalEntry last = null;
             for (JournalEntry entry = commands.next(); entry != null && entry.sequence() <= to; entry = commands.next()) {
-                List<Event> produced = engine.process(entry.command(), entry.memberId());
+                List<Event> produced = engine.process(entry.command(), entry.memberId(), entry.traderId());
                 last = entry;
                 if (verify) {
-                    EventBatch expected = new EventBatch(entry.sequence(), entry.timestampMicros(), produced, entry.memberId());
+                    EventBatch expected = new EventBatch(entry.sequence(), entry.timestampMicros(), produced,
+                            entry.memberId(), entry.traderId());
                     EventBatch recorded = events.next();
                     if (!expected.equals(recorded)) {
                         err.println("MISMATCH at command " + entry.sequence());

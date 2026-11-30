@@ -143,6 +143,12 @@ final class SymbolWorker implements AutoCloseable {
      */
     CompletableFuture<EventBatch> submit(Command command, long memberId, Object context,
             CreditLimits.Reservation reservation) {
+        return submit(command, memberId, 0, context, reservation);
+    }
+
+    /** Like {@link #submit(Command, long, Object, CreditLimits.Reservation)}, for a trader of the member (MB-005). */
+    CompletableFuture<EventBatch> submit(Command command, long memberId, long traderId, Object context,
+            CreditLimits.Reservation reservation) {
         if (halted) {
             return CompletableFuture.failedFuture(new RequestRefusedException(Reason.HALTED, symbol));
         }
@@ -153,7 +159,7 @@ final class SymbolWorker implements AutoCloseable {
             }
             try {
                 long started = System.nanoTime();
-                EventBatch batch = engine.process(command, memberId);
+                EventBatch batch = engine.process(command, memberId, traderId);
                 took[0] = System.nanoTime() - started;
                 if (credit != null) {           // before the future completes, and before its reservation goes
                     credit.report(symbol, engine);

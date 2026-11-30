@@ -26,8 +26,8 @@ carries HTTP Basic credentials, over TLS whenever the port is open beyond loopba
 | Role | May |
 |---|---|
 | `READ` | every `GET`: instruments, books, order status, the market-data feed |
-| `MEMBER` | also enter, replace and cancel orders, for its own member |
-| `ADMIN` | also set the trading phase, members' limits, and the kill switch; may act for any member with `X-Member-Id` |
+| `MEMBER` | also enter, replace and cancel orders, for its own member, or its own trader of it (AC-016) |
+| `ADMIN` | also set the trading phase, members' and traders' limits, and their kill switches; may act for any member with `X-Member-Id`, and any of its traders with `X-Trader-Id` |
 
 No credentials or wrong ones: `401`. After 5 failures in a row for one user name from one address (the defaults, `lob.security.max-failures` and `lob.security.lockout`), that name is refused from that address for a minute with `429`, `Retry-After` and reason `LOCKED_OUT`, even with the right password (AC-009). The secret is checked for at most five requests of one name and address at a time; more wait up to 2 seconds for a slot, then get `429` with reason `AUTHENTICATION_BUSY`. A role too low, another member named, or a write the browser marks as coming from another site or with a form body (AC-008): `403`. Everything the API does not
 name is refused. For local development only, the `dev` profile turns all of it off.
@@ -132,7 +132,8 @@ events are not in it; if a released stop trades with this order, that fill is in
 ### `DELETE /api/v1/instruments/{symbol}/orders?side=BUY`
 
 Mass cancel (RK-006): cancels all the caller's open orders in the instrument, resting and parked stops, on the
-`side` given (`BUY` or `SELL`) or on both without one. Role `MEMBER`. An `ADMIN` without `X-Member-Id` acts as the
+`side` given (`BUY` or `SELL`) or on both without one; for a trader, only that trader's orders (RK-013), and for the
+member itself, all the member's. Role `MEMBER`. An `ADMIN` without `X-Member-Id` acts as the
 operator and cancels every member's orders, and must then also pass `allMembers=true`; without it, or with it from a
 member, `400`. Accepted in every phase and while the member is suspended. `200 OK`:
 
@@ -198,6 +199,31 @@ and journals a change only if the configured limits differ from the instrument's
 limit is a `422` with `RISK_ORDER_QUANTITY`, `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`,
 `RISK_POSITION` or `MEMBER_SUSPENDED`.
 
+### Traders
+
+A member's [traders](../rulebook/members-and-risk.md#traders) are configured under it (`lob.members[i].traders`,
+see `application.yml`), each with a positive ID unique within the member; the member itself is trader `0`. An order,
+a replace or a cancel is entered for the trader named by the header `X-Trader-Id`, with `X-Member-Id` naming its
+member; without it, for the member itself. A `MEMBER` user configured with a `trader-id`, or a token with the trader
+claim (`lob_trader`) other than `0`, acts for that trader whatever the header says: the header may name only that
+trader, and anything else is a `403`, as is any trader from a user of the member itself. A trader claim of `0` is the
+member itself, as if the claim were absent; one that is not `0` or a positive ID, or names a trader its member does
+not have, is a `401`. From an `ADMIN`, a trader its member does not have, or a trader without a member, is a `400`
+(AC-016). A trader cancels and replaces only its own orders (MB-007), and its mass cancel cancels only its own
+(RK-013). Its orders are checked against its member's limits, then its own (RK-010): the reasons are the same, plus
+`TRADER_SUSPENDED`. A replace by the member itself of a trader's order is checked against that trader's limits and
+suspension too (RK-010). Restricted instruments, the credit limit and the throttles stay the member's.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/v1/members/{memberId}/traders/{traderId}` | The trader's state in every instrument: `suspended`, `netPosition` and each limit (`0` means none) |
+| `PUT /api/v1/members/{memberId}/traders/{traderId}/limits` | Sets the trader's own limits in every instrument (RK-009), the body as for a member's. Returns the trader's state |
+| `PUT /api/v1/members/{memberId}/traders/{traderId}/suspension` | The trader's kill switch (RK-012): suspends it and cancels its open orders in every instrument. Returns `{"memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`. An instrument where the trader is already suspended counts as done, with no order cancelled there, so the request can be repeated until the trader is suspended everywhere: `200` with `cancelledOrders` `0` if it already was. `409` for any other refusal |
+| `DELETE /api/v1/members/{memberId}/traders/{traderId}/suspension` | Lifts the trader's suspension in every instrument. An instrument where it is not suspended counts as done: `200` if it was suspended nowhere. `409` for any other refusal |
+
+All four need `ADMIN`, and a trader not configured under the member is a `404`. Traders' limits can also be
+configured (`lob.members[i].traders[j].limits`); they are applied when the venue starts, like members'.
+
 ### Self-trade prevention
 
 REST orders have no [self-trade prevention](../rulebook/self-trade-prevention.md) group: the API has no
@@ -227,10 +253,11 @@ peak only (IC-002).
 |---|---|---|
 | `400` | Malformed JSON, missing or unknown field, fractional quantity, price, `postOnly` or `displayQuantity` on a market order, depth out of range | — |
 | `404` | Unknown symbol (OE-001) | `UNKNOWN_INSTRUMENT` |
-| `409` | Phase change to the current phase (TP-002); suspending a suspended member or resuming one that is not (RK-004, RK-005) | `INVALID_PHASE_TRANSITION`, `INVALID_MEMBER` |
+| `409` | Phase change to the current phase (TP-002); suspending a suspended member or resuming one that is not (RK-004, RK-005); a trader command the engine refuses for another reason than the trader's being already in the state asked (RK-012) | `INVALID_PHASE_TRANSITION`, `INVALID_MEMBER`, `INVALID_TRADER` |
+| `404` | A trader not configured under the member, on the trader endpoints (AC-016) | — |
 | `404` | Cancel or replace of an order that is not resting (CT-008, OT-005) | `UNKNOWN_ORDER` |
 | `422` | Off-tick price (OE-002) | `OFF_TICK_PRICE` |
-| `422` | Rejected by the engine (CT-007, CT-009, OT-001, OT-004); the body carries the `orderId` it consumed | `INVALID_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `NO_LIQUIDITY`, `INVALID_TIME_IN_FORCE`, `POST_ONLY_WOULD_TRADE`, `INVALID_DISPLAY_QUANTITY`, `STOP_PRICE_ALREADY_REACHED`, `NOT_ALLOWED_IN_PHASE`, `INVALID_TICK_SIZE`, `MEMBER_SUSPENDED`, `RISK_ORDER_QUANTITY`, `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`, `RISK_POSITION` |
+| `422` | Rejected by the engine (CT-007, CT-009, OT-001, OT-004); the body carries the `orderId` it consumed | `INVALID_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `NO_LIQUIDITY`, `INVALID_TIME_IN_FORCE`, `POST_ONLY_WOULD_TRADE`, `INVALID_DISPLAY_QUANTITY`, `STOP_PRICE_ALREADY_REACHED`, `NOT_ALLOWED_IN_PHASE`, `INVALID_TICK_SIZE`, `MEMBER_SUSPENDED`, `TRADER_SUSPENDED`, `RISK_ORDER_QUANTITY`, `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`, `RISK_POSITION` |
 | `422` | Replace refused by the engine (OT-005); the order is unchanged | the same reasons |
 | `403` | The member is restricted from this instrument (RK-007): new orders and replaces are refused, cancels are accepted | `RESTRICTED` |
 | `403` | The order would take the member over its credit limit across the venue (RK-008); cancels are accepted | `CREDIT_LIMIT` |

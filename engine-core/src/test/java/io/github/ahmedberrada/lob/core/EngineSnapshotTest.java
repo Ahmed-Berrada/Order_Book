@@ -55,6 +55,35 @@ class EngineSnapshotTest {
     }
 
     @Test
+    @Rulebook({"RS-010", "MB-008"})
+    void tradersAndTheirOrdersSurviveARestoreAndOldConstructorsMeanTraderZero() {
+        MatchingEngine engine = new MatchingEngine(INSTRUMENT);
+        engine.process(new LimitOrder(SELL, 101, 5), 1, 2);                        // 1
+        engine.process(new LimitOrder(BUY, 101, 2), 3, 4);                         // 2: trades with 1
+        engine.process(new StopOrder(BUY, 102, 103, 1), 3, 5);                     // 3
+        EngineSnapshot snapshot = engine.snapshot();
+        assertThat(snapshot.restingOrders()).containsExactly(
+                new RestingOrder(1, SELL, 101, 3, false, 0, 3, SelfTradeInstruction.NONE, false, 1, 2));
+        assertThat(snapshot.parkedStops()).containsExactly(
+                new ParkedStop(3, BUY, 102, 103, 1, SelfTradeInstruction.NONE, 3, 5));
+        assertThat(snapshot.traders()).containsExactly(new TraderState(1, 2, MemberLimits.NONE, false, -2),
+                new TraderState(3, 4, MemberLimits.NONE, false, 2));
+        assertThat(MatchingEngine.restore(snapshot).snapshot()).isEqualTo(snapshot);
+
+        java.util.ArrayList<TraderState> traders = new java.util.ArrayList<>(snapshot.traders());
+        EngineSnapshot copy = new EngineSnapshot(INSTRUMENT, 4, snapshot.nextSequence(), snapshot.restingOrders(),
+                101, snapshot.parkedStops(), TradingPhase.CONTINUOUS, 101, snapshot.members(), traders);
+        traders.clear();
+        assertThat(copy).isEqualTo(snapshot);
+        assertThat(new EngineSnapshot(INSTRUMENT, 1, 1, List.of(), 0, List.of(), TradingPhase.CONTINUOUS, 0,
+                List.of()).traders()).isEmpty();
+        assertThat(new RestingOrder(1, BUY, 5, 1, false, 0, 1, SelfTradeInstruction.NONE, false, 7).traderId()).isZero();
+        assertThat(new ParkedStop(1, BUY, 5, 0, 1, SelfTradeInstruction.NONE, 7).traderId()).isZero();
+        assertThat(new TradeExecuted(1, 2, 3, BUY, 5, 1, 0, 0, 7, 8).takerTraderId()).isZero();
+        assertThat(new MassCancelled(1, 7, null, 0).traderId()).isZero();
+    }
+
+    @Test
     void restingOrderRequiresASide() {
         assertThatNullPointerException().isThrownBy(() -> new RestingOrder(1, null, 1, 1));
     }

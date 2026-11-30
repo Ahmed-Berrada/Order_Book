@@ -27,6 +27,8 @@ public final class OrderBook {
     private final Map<Long, Order> ordersById = new HashMap<>();
     /** Open resting orders and their quantities by member (RK-002). */
     private final Map<Long, Exposure> exposures = new HashMap<>();
+    /** The same by trader, for traders other than 0 only, so that trader 0 costs nothing more (RK-010). */
+    private final Map<TraderKey, Exposure> traderExposures = new HashMap<>();
 
     OrderBook() {
     }
@@ -76,7 +78,7 @@ public final class OrderBook {
                 for (Order order : level.orders()) {
                     orders.add(new RestingOrder(order.orderId, order.side, order.priceTicks,
                             order.remainingQuantity, order.postOnly, order.displayQuantity, order.displayed,
-                            order.selfTrade, order.day, order.memberId));
+                            order.selfTrade, order.day, order.memberId, order.traderId));
                 }
             }
         }
@@ -94,6 +96,10 @@ public final class OrderBook {
         ordersById.put(order.orderId, order);
         exposures.computeIfAbsent(order.memberId, m -> new Exposure()).add(order.side, order.remainingQuantity,
                 order.priceTicks);
+        if (order.traderId != 0) {
+            traderExposures.computeIfAbsent(new TraderKey(order.memberId, order.traderId), k -> new Exposure())
+                    .add(order.side, order.remainingQuantity, order.priceTicks);
+        }
     }
 
     /**
@@ -106,9 +112,17 @@ public final class OrderBook {
         boolean replenished = level.fillFirst(quantity);
         Exposure exposure = exposures.get(maker.memberId);
         exposure.change(maker.side, -quantity, maker.priceTicks);
+        Exposure traderExposure = maker.traderId == 0 ? null
+                : traderExposures.get(new TraderKey(maker.memberId, maker.traderId));
+        if (traderExposure != null) {
+            traderExposure.change(maker.side, -quantity, maker.priceTicks);
+        }
         if (maker.remainingQuantity == 0) {
             ordersById.remove(maker.orderId);
             exposure.orders--;
+            if (traderExposure != null) {
+                traderExposure.orders--;
+            }
         }
         if (level.isEmpty()) {
             levels(maker.side).remove(level.priceTicks());
@@ -124,6 +138,10 @@ public final class OrderBook {
     /** Reduces a resting order's quantity in place, keeping its place in the queue (OT-006). */
     void reduce(Order order, long newQuantity) {
         exposures.get(order.memberId).change(order.side, newQuantity - order.remainingQuantity, order.priceTicks);
+        if (order.traderId != 0) {
+            traderExposures.get(new TraderKey(order.memberId, order.traderId))
+                    .change(order.side, newQuantity - order.remainingQuantity, order.priceTicks);
+        }
         levels(order.side).get(order.priceTicks).reduce(order, newQuantity);
     }
 
@@ -154,6 +172,23 @@ public final class OrderBook {
     /** What a member has resting, or {@code null} if nothing has ever rested (RK-002). */
     Exposure exposureOf(long memberId) {
         return exposures.get(memberId);
+    }
+
+    /** What a trader other than 0 has resting, or {@code null} if nothing has ever rested (RK-010). */
+    Exposure exposureOf(long memberId, long traderId) {
+        return traderExposures.get(new TraderKey(memberId, traderId));
+    }
+
+    /** Every resting order of a trader of a member, by order ID (RK-012). */
+    List<Order> ordersOf(long memberId, long traderId) {
+        List<Order> found = new ArrayList<>();
+        for (Order order : ordersById.values()) {
+            if (order.memberId == memberId && order.traderId == traderId) {
+                found.add(order);
+            }
+        }
+        found.sort(Comparator.comparingLong(order -> order.orderId));
+        return found;
     }
 
     /** Every resting order of a member, by order ID (RK-004). */
@@ -229,6 +264,10 @@ public final class OrderBook {
             return null;
         }
         exposures.get(order.memberId).remove(order.side, order.remainingQuantity, order.priceTicks);
+        if (order.traderId != 0) {
+            traderExposures.get(new TraderKey(order.memberId, order.traderId))
+                    .remove(order.side, order.remainingQuantity, order.priceTicks);
+        }
         NavigableMap<Long, PriceLevel> side = levels(order.side);
         PriceLevel level = side.get(order.priceTicks);
         level.remove(order);

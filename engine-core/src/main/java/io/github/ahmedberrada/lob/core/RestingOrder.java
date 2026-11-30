@@ -10,13 +10,22 @@ import java.util.Objects;
  * @param selfTrade         the instruction the order came with, applied if it becomes incoming again (SP-008)
  * @param day               whether it expires when the instrument closes (DY-002, DY-003)
  * @param memberId          the member that entered it (MB-002)
+ * @param traderId          the trader of that member that entered it, 0 for the member itself (MB-006)
  */
 public record RestingOrder(long orderId, Side side, long priceTicks, long remainingQuantity, boolean postOnly,
-        long displayQuantity, long displayedQuantity, SelfTradeInstruction selfTrade, boolean day, long memberId) {
+        long displayQuantity, long displayedQuantity, SelfTradeInstruction selfTrade, boolean day, long memberId,
+        long traderId) {
 
     public RestingOrder {
         Objects.requireNonNull(side, "side");
         Objects.requireNonNull(selfTrade, "selfTrade");
+    }
+
+    /** An order of a member itself, trader 0. */
+    public RestingOrder(long orderId, Side side, long priceTicks, long remainingQuantity, boolean postOnly,
+            long displayQuantity, long displayedQuantity, SelfTradeInstruction selfTrade, boolean day, long memberId) {
+        this(orderId, side, priceTicks, remainingQuantity, postOnly, displayQuantity, displayedQuantity, selfTrade,
+                day, memberId, 0);
     }
 
     /** An order of member 0. */
