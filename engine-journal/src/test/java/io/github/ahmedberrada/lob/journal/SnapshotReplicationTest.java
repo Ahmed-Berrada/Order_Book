@@ -577,6 +577,25 @@ class SnapshotReplicationTest {
         restarted.close();
     }
 
+    @Test
+    void snapshotConnectionsHaveALimitOfTheirOwnAndNeverTakeACommandConnectionsPlace() throws Exception {
+        standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, SECRET, null, 2, 1);
+        commands("AAPL", 1, new byte[] {1, 2, 3});
+        ReplicationLink held = snapshots("AAPL", 1);
+        commands("MSFT", 1, new byte[] {1});                           // with every snapshot place taken
+        assertThat(refusal("MSFT", 1)).isEqualTo("the standby refused: more than 1 snapshot connections at once");
+        ReplicationLink replacement = snapshots("AAPL", 1);             // takes the place of the one it replaces
+        assertThatThrownBy(held::receive).isInstanceOf(IOException.class);
+        held.close();
+        assertThat(offer(replacement, 1, 3, 0, new byte[] {1}).type()).isEqualTo(Replication.ACCEPT);
+        replacement.close();
+        try (ReplicationLink third = ReplicationLink.asPrimary(new Socket("127.0.0.1", standby.port()), SECRET, "IBM",
+                1)) {
+            assertThatThrownBy(third::receive).hasMessage("the standby refused: more than 2 instruments replicated at "
+                    + "once");
+        }
+    }
+
     /** A standby that knows the secret and answers a snapshot offer as scripted. */
     @FunctionalInterface
     private interface Script {
