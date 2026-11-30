@@ -70,7 +70,8 @@ The same journals and the same schedule always give byte-identical output.
 
 A trading venue reports the transactions of its members that are not investment firms (MiFIR art. 26(5)), in the
 form of RTS 22 (Delegated Regulation 2017/590). `lob-post-trade transactions` produces them from the journals and the
-venue's reference data ([transaction reports](../compliance/transaction-reports.md)).
+venue's reference data, `cancellations` and `corrections` cancel and correct those sent
+([transaction reports](../compliance/transaction-reports.md)).
 
 **TR-001: One report per reported side.** Each side of a trade gives one report, identified by the trade and the
 side in capital letters and digits only, as the field allows: the symbol, the trade's event sequence in 19 digits,
@@ -109,3 +110,19 @@ maker within the firm (fields 57 and 58, `InvstmtDcsnPrsn`). A side of trader `0
 out (TR-003). If a trader other than `0` of a reported member has no reference data, or its data are not exactly one
 person or one algorithm with each code checked against its standard, nothing is written and the tool says why, as
 for TR-002. A person's code is personal data: messages name the member's and the trader's IDs, never the code.
+
+**TR-006: Cancellation of a report sent.** A report sent is cancelled by a `Cxl` record (RTS 22 field 1, `CANC`)
+naming its transaction reference number, its executing entity and its submitting entity as the report gave them
+(RTS 22 art. 15). The reference is formed from the journal alone (TR-001), never from reference data, so the same
+journals always give it, and a cancellation is computed from the journals and the reference data the report was sent
+with, from a list of references. Only a reference of a report those data give can be cancelled: if a line of the list
+names no such report, or names one already listed, or the list names none, nothing is written and the tool says why,
+naming the line; it repeats the line only if it has the form of a reference, never anything else it was given. The
+cancellations come in the order of the trades, whatever the order of the list (TR-004).
+
+**TR-007: Correction.** A report found wrong after it was sent, through reference data corrected since, is corrected
+by its cancellation followed by a new report under the same reference: for each listed reference, in the order of
+the trades, the `Cxl` of the report as sent (TR-006), then the `New` the journals and the corrected reference data
+give. The corrected data are checked as for a new report (TR-002, TR-005), and a member they mark as an investment
+firm gets only the cancellation: it reports for itself (TR-001). A report never sent is not corrected; it is
+reported (TR-001).

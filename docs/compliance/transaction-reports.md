@@ -5,9 +5,9 @@ members that are not investment firms (art. 26(5)), in the form of RTS 22 (Deleg
 ISO 20022 `auth.016.001.01` document. `lob-post-trade transactions` drafts those reports from an instrument's
 journals and the venue's reference data: everything the venue holds, checked, with the fields only the member
 knows left out, some of which ESMA's schema requires. A draft becomes a report that can be sent once the member's
-data is added. This page says what they contain, and what they do not. Not legal advice;
-see [the regulatory mapping](regulatory-mapping.md) and the rules TR-001 to TR-005 in
-[post-trade](../rulebook/post-trade.md).
+data is added. `cancellations` and `corrections` cancel reports already sent, and correct them. This page says what
+they contain, and what they do not. Not legal advice; see [the regulatory mapping](regulatory-mapping.md) and the
+rules TR-001 to TR-007 in [post-trade](../rulebook/post-trade.md).
 
 ## Running it
 
@@ -45,11 +45,40 @@ messages never repeat them.
 The XML goes to standard output only once every identifier has been checked, every trader that traded has its
 reference data, and the trades balance (TR-002, TR-005, PT-008); exit code `1` otherwise, with the reason. Standard error lists the fields left out (TR-003).
 
+## Cancelling and correcting a report sent
+
+A report is cancelled by its transaction reference number (field 2) and executing entity (field 4), which must be
+those of the report sent (RTS 22 art. 15). The reference is formed from the journal alone, the symbol, the trade's
+event sequence and the side (TR-001), so the same journals give the same references on every run, and the tool
+recomputes the reports sent from the journals and the reference data they were sent with:
+
+```bash
+# references.txt: one transaction reference number per line; blank lines and lines starting with # are ignored
+java -cp "$CP" io.github.ahmedberrada.lob.posttrade.PostTradeTool cancellations <data-directory>/AAPL \
+  --tick-size 0.01 --reporting reporting-as-sent.properties --references references.txt > AAPL-cancel.xml
+java -cp "$CP" io.github.ahmedberrada.lob.posttrade.PostTradeTool corrections <data-directory>/AAPL \
+  --tick-size 0.01 --reporting reporting.properties --submitted reporting-as-sent.properties \
+  --references references.txt > AAPL-correct.xml
+```
+
+- `cancellations` writes one `Cxl` per listed reference, with the executing and submitting entities of the report
+  as sent (TR-006).
+- `corrections` writes, per listed reference, the `Cxl` of the report as sent with `--submitted` (by default the
+  `--reporting` data), then the `New` from the corrected `--reporting` data, under the same reference (TR-007). A
+  member that the corrected data mark as an investment firm gets only the `Cxl`. This is how a report is corrected
+  once reference data are fixed: a wrong LEI, a trader's code, a trader newly marked as the decision maker.
+
+Both come in the order of the trades, whatever the order of the list, so the same journals, data and list give the
+same bytes (TR-004). A reference that names no report of the data as sent (another instrument's, a side of an
+investment firm, a mistyped one), a reference listed twice, or an empty list writes nothing and exits `1`, naming the
+line. The tool repeats a listed line only if it has the form of a reference: a line pasted by mistake, a person's
+code for one, is never echoed (TR-005).
+
 ## Fields
 
 | RTS 22 field | In the report | From |
 |---|---|---|
-| 1 Report status | `New` | every report is a new one |
+| 1 Report status | `New`; `Cxl` to cancel a report sent, with fields 2, 4 and 6 only | `transactions`, `corrections`; `cancellations`, `corrections` (TR-006, TR-007) |
 | 2 Transaction reference number | `TxId`: the symbol, the trade's sequence in 19 digits, `B` or `S` (capitals and digits only) | the journal (PT-001) |
 | 3 Trading venue transaction ID | `TradPlcMtchgId`: the symbol and the trade's sequence in 19 digits | the journal |
 | 4 Executing entity | `ExctgPty`: the member's LEI | reference data |
@@ -97,5 +126,11 @@ before the reports go to the regulator:
   35 capital letters and digits, not against each country's format, nor against the priority of identifiers
   RTS 22 Annex II sets per nationality. Countries are those the JDK knows (`Locale.getISOCountries`).
 - One lot is reported as one unit; an instrument traded in lots of several units needs its lot size applied.
-- Reports are written per instrument and per run; cancelling or amending a report already sent (`Cxl`) is not
-  supported.
+- Reports are written per instrument and per run. A cancellation is computed again from the journals and the data
+  the reports were sent with: the tool keeps no record of what was sent, nor of what the regulator accepted, so the
+  venue keeps the reference data files it sent with, and its list of the references it cancels. A correction's
+  `Cxl` and `New` are in one document, the cancellation first; for a regulator that wants them in separate files,
+  the output of `cancellations` is sent first, then the `New` records of `corrections`: the tool does not split them.
+- A correction changes only what reference data change: a trade itself (its price, its quantity) is the journal's
+  and is never corrected by the tool. A report never sent, such as one of a member newly found not to be an
+  investment firm, is a late report, not a correction: `transactions` writes it.
