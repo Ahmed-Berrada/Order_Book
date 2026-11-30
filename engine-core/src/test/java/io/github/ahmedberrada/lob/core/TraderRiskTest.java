@@ -2,8 +2,16 @@ package io.github.ahmedberrada.lob.core;
 
 import static io.github.ahmedberrada.lob.core.CancelReason.CLIENT_REQUEST;
 import static io.github.ahmedberrada.lob.core.CancelReason.MASS_CANCEL;
+import static io.github.ahmedberrada.lob.core.CancelReason.KILL_SWITCH;
+import static io.github.ahmedberrada.lob.core.RejectReason.INVALID_TRADER;
+import static io.github.ahmedberrada.lob.core.RejectReason.INVALID_TRADER_LIMITS;
 import static io.github.ahmedberrada.lob.core.RejectReason.MEMBER_SUSPENDED;
 import static io.github.ahmedberrada.lob.core.RejectReason.RISK_OPEN_ORDERS;
+import static io.github.ahmedberrada.lob.core.RejectReason.RISK_ORDER_NOTIONAL;
+import static io.github.ahmedberrada.lob.core.RejectReason.RISK_ORDER_QUANTITY;
+import static io.github.ahmedberrada.lob.core.RejectReason.RISK_POSITION;
+import static io.github.ahmedberrada.lob.core.RejectReason.RISK_PRICE_COLLAR;
+import static io.github.ahmedberrada.lob.core.RejectReason.TRADER_SUSPENDED;
 import static io.github.ahmedberrada.lob.core.RejectReason.UNKNOWN_ORDER;
 import static io.github.ahmedberrada.lob.core.Side.BUY;
 import static io.github.ahmedberrada.lob.core.Side.SELL;
@@ -35,6 +43,18 @@ class TraderRiskTest {
 
     private static boolean accepted(List<Event> events) {
         return events.getFirst() instanceof OrderAccepted;
+    }
+
+    private static RejectReason rejection(List<Event> events) {
+        return switch (events.getFirst()) {
+            case OrderRejected e -> e.reason();
+            case ReplaceRejected e -> e.reason();
+            default -> throw new AssertionError("not a rejection: " + events);
+        };
+    }
+
+    private void traderLimits(long member, long trader, MemberLimits limits) {
+        engine.process(new SetTraderLimits(member, trader, limits));
     }
 
     @Test
@@ -235,5 +255,236 @@ class TraderRiskTest {
                             party[0], party[1])), TradingPhase.CONTINUOUS, 0, List.of())));
         }
         assertThatNullPointerException().isThrownBy(() -> new TraderState(1, 1, null, false, 0));
+    }
+
+    @Test
+    @Rulebook("RK-009")
+    void traderLimitsAreSetByACommandAndInvalidOnesAreRefused() {
+        MemberLimits some = new MemberLimits(10, 0, 0, 3, 0);
+        assertThat(engine.process(new SetTraderLimits(1, 7, some))).containsExactly(
+                new TraderLimitsChanged(1, 1, 7, some));
+        assertThat(engine.process(new SetTraderLimits(0, 7, some))).containsExactly(
+                new TraderCommandRejected(2, 0, 7, INVALID_TRADER_LIMITS));
+        assertThat(engine.process(new SetTraderLimits(1, 0, some))).containsExactly(
+                new TraderCommandRejected(3, 1, 0, INVALID_TRADER_LIMITS));
+        assertThat(engine.process(new SetTraderLimits(-1, 7, some))).containsExactly(
+                new TraderCommandRejected(4, -1, 7, INVALID_TRADER_LIMITS));
+        assertThat(engine.process(new SetTraderLimits(1, -7, some))).containsExactly(
+                new TraderCommandRejected(5, 1, -7, INVALID_TRADER_LIMITS));
+        assertThat(engine.process(new SetTraderLimits(1, 8, new MemberLimits(0, 0, 0, 0, -1)))).containsExactly(
+                new TraderCommandRejected(6, 1, 8, INVALID_TRADER_LIMITS));
+        assertThat(engine.snapshot().traders()).containsExactly(new TraderState(1, 7, some, false, 0));
+        assertThat(engine.snapshot().members()).as("the member's own limits are untouched").isEmpty();
+        assertThat(engine.traderState(1, 7).limits()).isEqualTo(some);
+        assertThatNullPointerException().isThrownBy(() -> new SetTraderLimits(1, 7, null));
+
+        engine.process(new SetTraderLimits(1, 7, NONE));
+        assertThat(engine.snapshot().traders()).as("no limits again: back to the default").isEmpty();
+    }
+
+    @Test
+    @Rulebook("RK-010")
+    void eachTraderLimitHoldsAtItsBoundary() {
+        traderLimits(1, 7, new MemberLimits(10, 1_000, 500, 0, 0));
+        assertThat(rejection(limit(1, 7, BUY, 50, 11))).isEqualTo(RISK_ORDER_QUANTITY);
+        assertThat(accepted(limit(1, 7, BUY, 50, 10))).isTrue();
+        assertThat(rejection(limit(1, 7, BUY, 101, 10))).isEqualTo(RISK_ORDER_NOTIONAL);
+        assertThat(accepted(limit(1, 7, BUY, 100, 10))).isTrue();               // 1000: on the limit
+        assertThat(accepted(limit(1, 8, BUY, 101, 500))).as("another trader").isTrue();
+        assertThat(accepted(limit(1, 0, BUY, 101, 500))).as("the member itself").isTrue();
+
+        engine.process(MassCancel.all());
+        limit(2, 0, SELL, 100, 1);
+        limit(2, 0, BUY, 100, 1);                                               // a trade at 100: the collar starts
+        limit(2, 0, BUY, 90, 100);                                              // liquidity for market orders
+        assertThat(rejection(limit(1, 7, SELL, 106, 1))).isEqualTo(RISK_PRICE_COLLAR);
+        assertThat(rejection(limit(1, 7, BUY, 94, 1))).isEqualTo(RISK_PRICE_COLLAR);
+        assertThat(accepted(limit(1, 7, SELL, 105, 1))).isTrue();
+        assertThat(accepted(limit(1, 7, BUY, 95, 1))).isTrue();
+        assertThat(rejection(engine.process(new StopOrder(BUY, 101, 107, 1), 1, 7))).isEqualTo(RISK_PRICE_COLLAR);
+        assertThat(rejection(engine.process(new MarketOrder(SELL, 11), 1, 7))).isEqualTo(RISK_ORDER_QUANTITY);
+        traderLimits(1, 7, new MemberLimits(0, 999, 0, 0, 0));
+        assertThat(rejection(engine.process(new MarketOrder(SELL, 10), 1, 7))).as("10 at the last trade, 100")
+                .isEqualTo(RISK_ORDER_NOTIONAL);
+        assertThat(accepted(engine.process(new MarketOrder(SELL, 9), 1, 7))).isTrue();
+    }
+
+    @Test
+    @Rulebook("RK-010")
+    void aTradersOpenOrdersCountItsOwnRestingOrdersAndStopsOnly() {
+        traderLimits(1, 7, new MemberLimits(0, 0, 0, 2, 0));
+        limit(1, 8, BUY, 90, 1);                                                // another trader's
+        limit(1, 0, BUY, 90, 1);                                                // the member's own
+        long resting = ((OrderAccepted) limit(1, 7, BUY, 90, 1).getFirst()).orderId();
+        engine.process(new StopOrder(BUY, 120, 1), 1, 7);
+        assertThat(rejection(limit(1, 7, BUY, 89, 1))).isEqualTo(RISK_OPEN_ORDERS);
+        assertThat(engine.process(new ReplaceOrder(resting, 91, 2), 1, 7)).as("a replace is not a new open order")
+                .first().isInstanceOf(OrderReplaced.class);
+        assertThat(accepted(limit(1, 8, BUY, 89, 1))).isTrue();
+
+        limit(2, 0, SELL, 91, 1);                                               // fills half of it
+        assertThat(rejection(limit(1, 7, BUY, 89, 1))).as("still open").isEqualTo(RISK_OPEN_ORDERS);
+        limit(2, 0, SELL, 91, 1);                                               // fills the rest
+        assertThat(accepted(limit(1, 7, BUY, 88, 1))).isTrue();
+        assertThat(rejection(limit(1, 7, BUY, 87, 1))).isEqualTo(RISK_OPEN_ORDERS);
+        engine.process(MassCancel.all(), 1, 7);
+        assertThat(accepted(limit(1, 7, BUY, 87, 1))).as("cancelled orders and stops are not open").isTrue();
+    }
+
+    @Test
+    @Rulebook({"RK-010", "RK-011"})
+    void aTradersPositionLimitCountsItsOwnPositionAndOpenOrders() {
+        traderLimits(1, 7, new MemberLimits(0, 0, 0, 0, 10));
+        assertThat(accepted(limit(1, 7, BUY, 90, 6))).isTrue();
+        assertThat(rejection(limit(1, 7, BUY, 89, 5))).isEqualTo(RISK_POSITION);
+        assertThat(accepted(limit(1, 7, BUY, 89, 4))).as("6 + 4: on the limit").isTrue();
+        assertThat(accepted(limit(1, 8, BUY, 89, 50))).as("another trader").isTrue();
+        assertThat(accepted(limit(1, 7, SELL, 120, 10))).isTrue();
+        assertThat(rejection(engine.process(new StopOrder(SELL, 80, 1), 1, 7))).isEqualTo(RISK_POSITION);
+        engine.process(MassCancel.all(), 1, 7);
+
+        limit(2, 0, BUY, 100, 6);
+        limit(1, 7, SELL, 100, 6);                                              // trader 7 is now short 6
+        assertThat(engine.traderNetPosition(1, 7)).isEqualTo(-6);
+        assertThat(rejection(limit(1, 7, SELL, 110, 5))).isEqualTo(RISK_POSITION);
+        long sell = ((OrderAccepted) limit(1, 7, SELL, 110, 4).getFirst()).orderId();
+        List<Event> refused = engine.process(new ReplaceOrder(sell, 110, 5), 1, 7);
+        assertThat(refused).as("its new quantity instead of its old")
+                .containsExactly(new ReplaceRejected(refused.getFirst().sequence(), sell, RISK_POSITION));
+        assertThat(engine.process(new ReplaceOrder(sell, 110, 3), 1, 7)).first().isInstanceOf(OrderReplaced.class);
+        assertThat(rejection(limit(1, 7, BUY, 50, 17))).as("a buy covers the short first: -6 + 17").isEqualTo(RISK_POSITION);
+        assertThat(accepted(limit(1, 7, BUY, 50, 16))).isTrue();
+    }
+
+    @Test
+    @Rulebook({"RK-010", "RK-002"})
+    void theMembersChecksComeFirstThenTheTradersInOrder() {
+        engine.process(new SetMemberLimits(1, new MemberLimits(20, 0, 0, 0, 0)));
+        traderLimits(1, 7, new MemberLimits(10, 0, 0, 0, 0));
+        assertThat(rejection(limit(1, 7, BUY, 90, 21))).as("the member's limit first").isEqualTo(RISK_ORDER_QUANTITY);
+        assertThat(rejection(limit(1, 7, BUY, 90, 11))).as("then the trader's").isEqualTo(RISK_ORDER_QUANTITY);
+        assertThat(accepted(limit(1, 0, BUY, 90, 11))).as("the member itself has the member's limits only").isTrue();
+
+        engine.process(new SuspendTrader(1, 7));
+        assertThat(rejection(limit(1, 7, BUY, 90, 21))).as("the member's limits before the trader's suspension")
+                .isEqualTo(RISK_ORDER_QUANTITY);
+        assertThat(rejection(limit(1, 7, BUY, 90, 11))).as("the suspension before the trader's limits")
+                .isEqualTo(TRADER_SUSPENDED);
+        engine.process(new SuspendMember(1));
+        assertThat(rejection(limit(1, 7, BUY, 90, 1))).isEqualTo(MEMBER_SUSPENDED);
+
+        traderLimits(2, 7, new MemberLimits(0, 1_000, 0, 0, 0));
+        assertThat(rejection(limit(2, 7, BUY, 101, 10))).as("a member without limits of its own")
+                .isEqualTo(RISK_ORDER_NOTIONAL);
+        assertThat(rejection(engine.process(new StopOrder(BUY, 101, 0, 10), 2, 7))).as("the stop price counts")
+                .isEqualTo(RISK_ORDER_NOTIONAL);
+        assertThat(accepted(limit(2, 8, BUY, 101, 10))).as("a trader without limits").isTrue();
+    }
+
+    @Test
+    @Rulebook("RK-012")
+    void theTraderKillSwitchCancelsItsOrdersInOrderIdAndBlocksItUntilResumed() {
+        limit(1, 7, BUY, 90, 4);                                                // 1
+        limit(1, 8, BUY, 91, 5);                                                // 2
+        engine.process(new LimitOrder(BUY, 80, 9, TimeInForce.GTC, false, 3), 1, 7);   // 3, an iceberg
+        engine.process(new StopOrder(SELL, 70, 2), 1, 7);                       // 4
+        limit(1, 0, BUY, 85, 1);                                                // 5
+        limit(2, 7, BUY, 84, 1);                                                // 6
+        limit(1, 7, SELL, 120, 2);                                              // 7
+
+        assertThat(engine.process(new SuspendTrader(1, 7))).containsExactly(
+                new TraderSuspended(15, 1, 7, 4),
+                new OrderCancelled(16, 1, 4, KILL_SWITCH),
+                new OrderCancelled(17, 3, 9, KILL_SWITCH),
+                new OrderCancelled(18, 4, 2, KILL_SWITCH),
+                new OrderCancelled(19, 7, 2, KILL_SWITCH));
+        assertThat(engine.book().restingQuantity(2)).isEqualTo(5);
+        assertThat(engine.book().restingQuantity(5)).isEqualTo(1);
+        assertThat(engine.book().restingQuantity(6)).isEqualTo(1);
+        assertThat(engine.traderState(1, 7).suspended()).isTrue();
+
+        assertThat(limit(1, 7, BUY, 90, 1)).containsExactly(new OrderRejected(20, 8, TRADER_SUSPENDED));
+        assertThat(rejection(engine.process(new StopOrder(SELL, 70, 2), 1, 7))).isEqualTo(TRADER_SUSPENDED);
+        assertThat(rejection(engine.process(new MarketOrder(SELL, 1), 1, 7))).isEqualTo(TRADER_SUSPENDED);
+        assertThat(accepted(limit(1, 8, BUY, 90, 1))).as("another trader").isTrue();
+        assertThat(accepted(limit(1, 0, BUY, 90, 1))).as("the member itself").isTrue();
+        List<Event> massCancel = engine.process(MassCancel.all(), 1, 7);
+        assertThat(massCancel).containsExactly(new MassCancelled(massCancel.getFirst().sequence(), 1, null, 0, 7));
+
+        List<Event> resumed = engine.process(new ResumeTrader(1, 7));
+        assertThat(resumed).containsExactly(new TraderResumed(resumed.getFirst().sequence(), 1, 7));
+        assertThat(accepted(limit(1, 7, BUY, 90, 1))).isTrue();
+        assertThat(engine.book().restingQuantity(1)).as("cancelled orders do not come back").isZero();
+    }
+
+    @Test
+    @Rulebook("RK-012")
+    void aSuspendedTradersReplaceIsRefusedButItsCancelIsAccepted() {
+        // a suspended trader has no open orders, unless restored with some: its replace is refused, its cancel accepted
+        MatchingEngine restored = MatchingEngine.restore(new EngineSnapshot(INSTRUMENT, 3, 1,
+                List.of(new RestingOrder(1, BUY, 90, 4, false, 0, 4, SelfTradeInstruction.NONE, false, 1, 7),
+                        new RestingOrder(2, BUY, 89, 4, false, 0, 4, SelfTradeInstruction.NONE, false, 1, 7)),
+                0, List.of(), TradingPhase.CONTINUOUS, 0, List.of(), List.of(new TraderState(1, 7, NONE, true, 0))));
+        assertThat(restored.process(new ReplaceOrder(1, 90, 3), 1, 7)).containsExactly(
+                new ReplaceRejected(1, 1, TRADER_SUSPENDED));
+        assertThat(restored.process(new ReplaceOrder(1, 90, 3), 1, 0)).as("the member itself")
+                .containsExactly(new OrderReplaced(2, 1, BUY, 90, 3, true));
+        assertThat(restored.process(new CancelOrder(1), 1, 7)).containsExactly(new OrderCancelled(3, 1, 3, CLIENT_REQUEST));
+        assertThat(restored.process(MassCancel.all(), 1, 7)).containsExactly(
+                new MassCancelled(4, 1, null, 1, 7), new OrderCancelled(5, 2, 4, MASS_CANCEL));
+    }
+
+    @Test
+    @Rulebook("RK-012")
+    void badTraderSuspensionsAreRefusedAndTheMembersResumeLeavesTheTraderSuspended() {
+        assertThat(engine.process(new SuspendTrader(0, 7))).containsExactly(
+                new TraderCommandRejected(1, 0, 7, INVALID_TRADER));
+        assertThat(engine.process(new SuspendTrader(1, 0))).containsExactly(
+                new TraderCommandRejected(2, 1, 0, INVALID_TRADER));
+        assertThat(engine.process(new SuspendTrader(-1, 7))).containsExactly(
+                new TraderCommandRejected(3, -1, 7, INVALID_TRADER));
+        assertThat(engine.process(new ResumeTrader(1, 7))).containsExactly(
+                new TraderCommandRejected(4, 1, 7, INVALID_TRADER));
+        assertThat(engine.process(new SuspendTrader(1, 7))).containsExactly(new TraderSuspended(5, 1, 7, 0));
+        assertThat(engine.process(new SuspendTrader(1, 7))).containsExactly(
+                new TraderCommandRejected(6, 1, 7, INVALID_TRADER));
+        engine.process(new SetTraderLimits(1, 8, new MemberLimits(1, 0, 0, 0, 0)));
+        assertThat(engine.process(new ResumeTrader(1, 8))).as("limits, but not suspended").containsExactly(
+                new TraderCommandRejected(8, 1, 8, INVALID_TRADER));
+
+        engine.process(new SuspendMember(1));
+        engine.process(new ResumeMember(1));
+        assertThat(rejection(limit(1, 7, BUY, 90, 1))).isEqualTo(TRADER_SUSPENDED);
+        assertThat(accepted(limit(1, 8, BUY, 90, 1))).isTrue();
+        assertThat(engine.process(new ResumeTrader(1, 7))).containsExactly(new TraderResumed(14, 1, 7));
+        assertThat(engine.process(new ResumeTrader(1, 7))).containsExactly(
+                new TraderCommandRejected(15, 1, 7, INVALID_TRADER));
+        assertThat(engine.snapshot().traders()).containsExactly(
+                new TraderState(1, 8, new MemberLimits(1, 0, 0, 0, 0), false, 0));
+    }
+
+    @Test
+    @Rulebook({"MB-008", "RK-010"})
+    void aRestoredEngineEnforcesTraderLimitsOverItsOrdersAndStops() {
+        traderLimits(1, 7, new MemberLimits(0, 0, 0, 3, 10));
+        limit(1, 7, BUY, 90, 4);
+        engine.process(new StopOrder(BUY, 120, 3), 1, 7);
+        engine.process(new SuspendTrader(1, 9));
+        limit(2, 0, SELL, 90, 1);                                               // trader 7 buys 1
+        EngineSnapshot snapshot = engine.snapshot();
+        assertThat(snapshot.traders()).containsExactly(
+                new TraderState(1, 7, new MemberLimits(0, 0, 0, 3, 10), false, 1),
+                new TraderState(1, 9, NONE, true, 0));
+
+        MatchingEngine restored = MatchingEngine.restore(snapshot);
+        assertThat(restored.snapshot()).isEqualTo(snapshot);
+        assertThat(rejection(restored.process(new LimitOrder(BUY, 80, 4), 1, 7))).as("1 + 3 + 3 + 4")
+                .isEqualTo(RISK_POSITION);
+        assertThat(accepted(restored.process(new LimitOrder(BUY, 80, 3), 1, 7))).isTrue();
+        assertThat(rejection(restored.process(new LimitOrder(SELL, 130, 1), 1, 7))).isEqualTo(RISK_OPEN_ORDERS);
+        assertThat(rejection(restored.process(new LimitOrder(SELL, 130, 1), 1, 9))).isEqualTo(TRADER_SUSPENDED);
+        restored.process(new CancelOrder(2), 1, 7);
+        assertThat(accepted(restored.process(new LimitOrder(SELL, 130, 1), 1, 7))).as("the stop no longer counts")
+                .isTrue();
     }
 }

@@ -821,6 +821,7 @@ final class FixApplication implements Application, EventListener {
             case RISK_ORDER_QUANTITY, RISK_ORDER_NOTIONAL, RISK_PRICE_COLLAR, RISK_OPEN_ORDERS, RISK_POSITION ->
                     OrdRejReason.ORDER_EXCEEDS_LIMIT;                                         // RK-002
             case INVALID_TICK_SIZE, MEMBER_SUSPENDED, INVALID_MEMBER_LIMITS, INVALID_MEMBER -> OrdRejReason.OTHER;
+            case TRADER_SUSPENDED, INVALID_TRADER_LIMITS, INVALID_TRADER -> OrdRejReason.OTHER;       // RK-010
             case INVALID_PHASE_TRANSITION -> OrdRejReason.OTHER;
             case INVALID_PRICE, NO_LIQUIDITY, UNKNOWN_ORDER, POST_ONLY_WOULD_TRADE, STOP_PRICE_ALREADY_REACHED ->
                     OrdRejReason.OTHER;

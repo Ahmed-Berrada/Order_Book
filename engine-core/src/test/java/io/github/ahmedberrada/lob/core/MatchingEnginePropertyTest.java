@@ -87,8 +87,17 @@ class MatchingEnginePropertyTest {
         Arbitrary<Command> suspend = Arbitraries.longs().between(0, 3).map(SuspendMember::new);
         Arbitrary<Command> resume = Arbitraries.longs().between(0, 3).map(ResumeMember::new);
         Arbitrary<Command> massCancel = Arbitraries.of(Side.BUY, Side.SELL).injectNull(0.4).map(MassCancel::new);
+        Arbitrary<Long> traderId = Arbitraries.longs().between(0, 2);
+        Arbitrary<Command> setTraderLimits = Combinators.combine(Arbitraries.longs().between(0, 3), traderId,
+                limitValue, limitValue, Arbitraries.of(0L, 200L, 500L), Arbitraries.of(0L, 1L, 3L), limitValue)
+                .as((m, t, q, n, c, o, p) -> new SetTraderLimits(m, t, new MemberLimits(q, n, c, o, p)));
+        Arbitrary<Command> suspendTrader = Combinators.combine(Arbitraries.longs().between(0, 3), traderId)
+                .as(SuspendTrader::new);
+        Arbitrary<Command> resumeTrader = Combinators.combine(Arbitraries.longs().between(0, 3), traderId)
+                .as(ResumeTrader::new);
         return Arbitraries.frequencyOf(Tuple.of(2, setLimits), Tuple.of(1, suspend), Tuple.of(1, resume),
-                        Tuple.of(1, massCancel),
+                        Tuple.of(1, massCancel), Tuple.of(2, setTraderLimits), Tuple.of(1, suspendTrader),
+                        Tuple.of(1, resumeTrader),
                         Tuple.of(6, limit), Tuple.of(1, market), Tuple.of(2, cancel),
                         Tuple.of(2, replace), Tuple.of(2, stop), Tuple.of(1, phase))
                 .list().ofMaxSize(150);
@@ -102,7 +111,8 @@ class MatchingEnginePropertyTest {
             "SP-008", "TP-001", "TP-002", "TP-003", "TP-004", "TP-005", "TP-006", "TP-007", "TP-008",
             "AU-001", "AU-002", "AU-004", "AU-005", "TK-001", "TK-002", "TK-003", "DY-001", "DY-002",
             "VI-001", "VI-002", "VI-003", "VI-004", "VI-005", "MB-001", "MB-002", "MB-003", "RK-001", "RK-002",
-            "RK-003", "RK-004", "RK-005", "RK-006", "MB-005", "MB-006", "MB-007", "RK-011", "RK-013"})
+            "RK-003", "RK-004", "RK-005", "RK-006", "MB-005", "MB-006", "MB-007", "RK-009", "RK-010", "RK-011", "RK-012",
+            "RK-013"})
     void producesExactlyTheSameEventsAsTheReferenceModel(@ForAll("commands") List<Command> commands) {
         MatchingEngine engine = new MatchingEngine(INSTRUMENT);
         ReferenceEngine reference = new ReferenceEngine(INSTRUMENT);
@@ -189,6 +199,10 @@ class MatchingEnginePropertyTest {
                     case MemberResumed e -> { }
                     case MemberCommandRejected e -> { }
                     case MassCancelled e -> { }
+                    case TraderLimitsChanged e -> { }
+                    case TraderSuspended e -> { }
+                    case TraderResumed e -> { }
+                    case TraderCommandRejected e -> { }
                 }
             }
 
@@ -282,6 +296,9 @@ class MatchingEnginePropertyTest {
             case SuspendMember suspend -> throw new AssertionError("a member command is never accepted");
             case ResumeMember resume -> throw new AssertionError("a member command is never accepted");
             case MassCancel massCancel -> throw new AssertionError("a mass cancel is never accepted");
+            case SetTraderLimits set -> throw new AssertionError("a trader command is never accepted");
+            case SuspendTrader suspend -> throw new AssertionError("a trader command is never accepted");
+            case ResumeTrader resume -> throw new AssertionError("a trader command is never accepted");
         };
     }
 }

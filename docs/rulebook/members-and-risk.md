@@ -148,9 +148,32 @@ Trader `0` may cancel and replace all its member's orders, and member `0` any or
 **MB-008: Trader state.** Traders' limits, suspensions and net positions are part of the engine's state; a snapshot
 restores them (RS-010), listed by member then trader ID, and lists only traders that have one of them.
 
+**RK-009: Trader limits.** A trader other than `0` has its own limits, set by the
+`SetTraderLimits(member, trader, limits)` command, which emits `TraderLimitsChanged(member, trader, limits)`. They are
+the five limits of RK-001, each with `0` meaning "none", reckoned over the trader's own open orders and net position
+(RK-011). A negative limit, member `0` or trader `0` is refused with
+`TraderCommandRejected(member, trader, INVALID_TRADER_LIMITS)` and changes nothing. A new trader starts with no limits.
+A trader's limits only narrow its member's: they never let through an order its member's limits refuse.
+
+**RK-010: Trader checks.** After the checks of RK-002 for its member have passed, a new order of a trader other than
+`0` is rejected (and a replace refused) with `TRADER_SUSPENDED` if the trader is suspended (RK-012), then with the
+reasons of RK-002, in the order of RK-002, against the trader's limits, its open orders and its net position. So
+`MEMBER_SUSPENDED` and the member's limits come first. Orders of trader `0`, the member itself, are checked against
+the member's limits only, whichever trader's order a replace of trader `0` changes.
+
 **RK-011: Trader position.** On every trade the engine also adds the quantity to the net position of the buyer's
 trader and subtracts it from the seller's, for traders other than `0`. A trader's net position is used only for its
 own limits. A trade between two traders of one member moves both traders' positions and not the member's (RK-003).
+
+**RK-012: Trader kill switch.** `SuspendTrader(member, trader)` suspends the trader and cancels all its open
+orders: it emits `TraderSuspended(member, trader, cancelledOrders)`, then an `OrderCancelled` with reason
+`KILL_SWITCH` for each of its resting orders and parked stops, in order of order ID. The member's other traders and
+the member itself are not affected. While suspended, the trader's new orders and replaces are rejected
+(`TRADER_SUSPENDED`); its cancels and mass cancels are accepted. `ResumeTrader(member, trader)` ends the suspension:
+`TraderResumed(member, trader)`. Suspending member `0`, trader `0` or a trader that is already suspended, or resuming
+one that is not suspended, is refused with `TraderCommandRejected(member, trader, INVALID_TRADER)`. Suspending the
+member (RK-004) cancels and blocks all its traders' orders too; resuming the member does not resume a suspended
+trader.
 
 **RK-013: Trader mass cancel.** `MassCancel(side)` processed for a trader other than `0` cancels only that trader's
 open orders (RK-006), and `MassCancelled` names the trader. Processed for trader `0`, it cancels all the member's.

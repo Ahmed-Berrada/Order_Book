@@ -36,17 +36,24 @@ import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.ReplaceRejected;
 import io.github.ahmedberrada.lob.core.RestingOrder;
 import io.github.ahmedberrada.lob.core.ResumeMember;
+import io.github.ahmedberrada.lob.core.ResumeTrader;
 import io.github.ahmedberrada.lob.core.SelfTradeInstruction;
 import io.github.ahmedberrada.lob.core.SelfTradeMode;
 import io.github.ahmedberrada.lob.core.SetMemberLimits;
 import io.github.ahmedberrada.lob.core.SetPhase;
+import io.github.ahmedberrada.lob.core.SetTraderLimits;
 import io.github.ahmedberrada.lob.core.Side;
 import io.github.ahmedberrada.lob.core.StopOrder;
 import io.github.ahmedberrada.lob.core.StopTriggered;
 import io.github.ahmedberrada.lob.core.SuspendMember;
+import io.github.ahmedberrada.lob.core.SuspendTrader;
 import io.github.ahmedberrada.lob.core.TickBand;
 import io.github.ahmedberrada.lob.core.TimeInForce;
 import io.github.ahmedberrada.lob.core.TradeExecuted;
+import io.github.ahmedberrada.lob.core.TraderCommandRejected;
+import io.github.ahmedberrada.lob.core.TraderLimitsChanged;
+import io.github.ahmedberrada.lob.core.TraderResumed;
+import io.github.ahmedberrada.lob.core.TraderSuspended;
 import io.github.ahmedberrada.lob.core.TradingPhase;
 import io.github.ahmedberrada.lob.core.VolatilityInterruption;
 import java.io.ByteArrayOutputStream;
@@ -162,6 +169,23 @@ class CodecTest {
                 CommandStream.INSTRUMENT).snapshot()));
         assertThatThrownBy(() -> Codec.decodeSnapshot(withByte(snapshotBytes, snapshotBytes.length - 4, 0xFF)))
                 .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("negative member count");
+    }
+
+    @Test
+    void traderCommandsAndEventsRoundTrip() throws IOException {
+        MemberLimits limits = new MemberLimits(1, 2, 3, 4, 5);
+        for (Command command : List.<Command>of(new SetTraderLimits(7, 3, limits), new SuspendTrader(7, 3),
+                new ResumeTrader(7, 3))) {
+            JournalEntry entry = new JournalEntry(1, 2, command);
+            assertThat(Codec.decodeEntry(Codec.encodeEntry(entry))).isEqualTo(entry);
+        }
+        List<Event> events = new ArrayList<>(List.of(new TraderLimitsChanged(1, 7, 3, limits),
+                new TraderSuspended(2, 7, 3, 4), new TraderResumed(3, 7, 3)));
+        for (RejectReason reason : RejectReason.values()) {
+            events.add(new TraderCommandRejected(4, 7, 3, reason));
+        }
+        EventBatch batch = new EventBatch(1, 2, events);
+        assertThat(Codec.decodeBatch(Codec.encodeBatch(batch))).isEqualTo(batch);
     }
 
     @Test

@@ -24,6 +24,10 @@ import io.github.ahmedberrada.lob.core.ReplaceRejected;
 import io.github.ahmedberrada.lob.core.StopOrder;
 import io.github.ahmedberrada.lob.core.StopTriggered;
 import io.github.ahmedberrada.lob.core.TradeExecuted;
+import io.github.ahmedberrada.lob.core.TraderCommandRejected;
+import io.github.ahmedberrada.lob.core.TraderLimitsChanged;
+import io.github.ahmedberrada.lob.core.TraderResumed;
+import io.github.ahmedberrada.lob.core.TraderSuspended;
 import io.github.ahmedberrada.lob.core.VolatilityInterruption;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -143,6 +147,13 @@ public final class RecordsExport {
             case MassCancelled e -> row.member(e.memberId()).record("MASS_CANCELLED")
                     .side(e.side() == null ? "BOTH" : e.side().name()).quantity(e.cancelledOrders());
             case MemberCommandRejected e -> row.member(e.memberId()).record("MEMBER_COMMAND_REJECTED")
+                    .detail(e.reason().name());
+            case TraderLimitsChanged e -> row.member(e.memberId()).record("TRADER_LIMITS_CHANGED")
+                    .detail(e.limits().toString());
+            case TraderSuspended e -> row.member(e.memberId()).record("TRADER_SUSPENDED")
+                    .quantity(e.cancelledOrders());
+            case TraderResumed e -> row.member(e.memberId()).record("TRADER_RESUMED");
+            case TraderCommandRejected e -> row.member(e.memberId()).record("TRADER_COMMAND_REJECTED")
                     .detail(e.reason().name());
         }
         return row.toString();
