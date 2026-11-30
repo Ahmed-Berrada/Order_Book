@@ -35,6 +35,13 @@ final class SnapshotReplicator implements AutoCloseable {
     /** How long connecting, comparing the event journals, or one transfer may take before the connection is closed. */
     static final Duration DEADLINE = ReplicationClient.CATCH_UP;
 
+    /**
+     * The fastest the event journal is sent, in bytes per second: a catch-up of gigabytes after a reset or a late join
+     * then fills neither the network nor the standby's device, which the command link shares, at once. A transfer's
+     * deadline grows by the time its events take at this rate.
+     */
+    static final long EVENTS_BYTES_PER_SECOND = 64L << 20;
+
     /** How long closing waits for a transfer it ended to stop. */
     static final Duration CLOSING = Duration.ofSeconds(2);
 
@@ -56,6 +63,7 @@ final class SnapshotReplicator implements AutoCloseable {
     private final String symbol;
     private final ReplicationTarget target;
     private final long term;
+    private final long eventsBytesPerSecond;
     private final AtomicReference<Offer> pending = new AtomicReference<>();
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private final AtomicLong replicated = new AtomicLong();
@@ -70,6 +78,13 @@ final class SnapshotReplicator implements AutoCloseable {
     private long standbyNewest;
 
     SnapshotReplicator(Path directory, String symbol, ReplicationTarget target) throws IOException {
+        this(directory, symbol, target, EVENTS_BYTES_PER_SECOND);
+    }
+
+    /** @param eventsBytesPerSecond the fastest the event journal is sent (for tests) */
+    SnapshotReplicator(Path directory, String symbol, ReplicationTarget target, long eventsBytesPerSecond)
+            throws IOException {
+        this.eventsBytesPerSecond = eventsBytesPerSecond;
         this.directory = directory;
         this.symbol = symbol;
         this.target = target;
@@ -125,7 +140,7 @@ final class SnapshotReplicator implements AutoCloseable {
             sending.lock();
             try {
                 if (!closed) {
-                    within(() -> send(offer));
+                    within(deadline(offer), () -> send(offer));
                 }
             } catch (IOException | RuntimeException e) {
                 if (!closed) {
@@ -144,19 +159,24 @@ final class SnapshotReplicator implements AutoCloseable {
         void run() throws IOException;
     }
 
-    /** Runs an exchange under {@link #DEADLINE}, closing the connection if it outlasts it, or fails. */
-    private void within(Exchange exchange) throws IOException {
+    /** {@link #DEADLINE}, and the time the whole event journal up to the offer takes at the paced rate. */
+    private Duration deadline(Offer offer) {
+        return DEADLINE.plusSeconds(offer.eventsLength() / eventsBytesPerSecond);
+    }
+
+    /** Runs an exchange under a deadline, closing the connection if it outlasts it, or fails. */
+    private void within(Duration deadline, Exchange exchange) throws IOException {
         AtomicBoolean expired = new AtomicBoolean();
         ScheduledFuture<?> watchdog = ReplicationClient.WATCHDOG.schedule(() -> {
             expired.set(true);
             disconnect();
-        }, DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+        }, deadline.toMillis(), TimeUnit.MILLISECONDS);
         try {
             exchange.run();
         } catch (IOException | RuntimeException e) {
             disconnect();
             if (expired.get()) {
-                throw new IOException("the transfer took longer than " + DEADLINE, e);
+                throw new IOException("the transfer took longer than " + deadline, e);
             }
             throw e;
         } finally {
@@ -218,6 +238,7 @@ final class SnapshotReplicator implements AutoCloseable {
 
     private void sendEvents(ReplicationLink current, long from, long to) throws IOException {
         Path file = directory.resolve(JournaledEngine.EVENTS_FILE);
+        long started = System.nanoTime();
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
             for (long offset = from; offset < to; ) {
                 ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(Replication.MAX_DATA_BYTES, to - offset));
@@ -232,7 +253,27 @@ final class SnapshotReplicator implements AutoCloseable {
                     out.write(buffer.array());
                 }));
                 offset += buffer.capacity();
+                pace(current, started, offset - from);
             }
+        }
+    }
+
+    /** Waits until {@code sent} bytes are no faster than {@link #eventsBytesPerSecond} since {@code started}. */
+    private void pace(ReplicationLink current, long started, long sent) throws IOException {
+        long due = started + (long) (sent * 1e9 / eventsBytesPerSecond);
+        long wait = due - System.nanoTime();
+        if (wait <= 0) {
+            return;
+        }
+        current.flush();                            // what is due goes now, not after the wait
+        try {
+            Thread.sleep(Duration.ofNanos(wait));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+        if (closed) {
+            throw new IOException("closed");
         }
     }
 
