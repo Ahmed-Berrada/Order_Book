@@ -13,6 +13,8 @@ import io.github.ahmedberrada.lob.journal.EventBatch;
 import io.github.ahmedberrada.lob.journal.FsyncPolicy;
 import io.github.ahmedberrada.lob.journal.JournalOptions;
 import io.github.ahmedberrada.lob.journal.JournaledEngine;
+import io.github.ahmedberrada.lob.journal.ReplicaServer;
+import io.github.ahmedberrada.lob.journal.ReplicationTarget;
 import io.github.ahmedberrada.lob.service.RequestRefusedException.Reason;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -112,6 +114,34 @@ class SymbolWorkerTest {
             EventBatch batch = futures.get(i).join();
             assertThat(batch.commandSequence()).isEqualTo(i + 1);
             assertThat(batch.events()).isEqualTo(sequential.process(commands.get(i)));
+        }
+    }
+
+    @Test
+    @Rulebook("RS-018")
+    void aSnapshotThatDoesNotReachTheStandbyIsLoggedAndTheInstrumentGoesOn(@TempDir Path standbyRoot) throws Exception {
+        byte[] secret = "a replication secret of 32 bytes or more".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (ReplicaServer standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, secret)) {
+            Path blocked = Files.createDirectories(standbyRoot.resolve("WRK")
+                    .resolve("snapshot-00000000000000000001.snap.tmp"));
+            Files.write(blocked.resolve("in-the-way"), new byte[1]);         // the standby cannot store a snapshot
+            start(new JournalOptions(FsyncPolicy.EVERY_COMMAND, 1, null, new ReplicationTarget("127.0.0.1",
+                    standby.port(), secret, java.time.Duration.ofSeconds(2))), 10);
+            worker.submit(buy(100, 1)).join();
+            for (int wait = 0; worker.snapshotReplicationFailures() == 0 && wait < 2_000; wait++) {
+                Thread.sleep(10);
+            }
+            worker.submit(buy(99, 1)).join();
+            assertThat(worker.isHalted()).isFalse();
+            assertThat(worker.snapshotsReplicated()).isZero();
+            assertThat(log).anySatisfy(r -> {
+                assertThat(r.getLevel()).isEqualTo(Level.WARNING);
+                assertThat(r.getMessage()).isEqualTo("Instrument WRK: a snapshot did not reach the standby, which "
+                        + "keeps an older one (RS-018)");
+                assertThat(r.getThrown()).hasMessageStartingWith("snapshot 1 of WRK did not reach the standby");
+            });
+            worker.close();
+            worker = null;
         }
     }
 

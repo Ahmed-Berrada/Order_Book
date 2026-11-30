@@ -310,6 +310,18 @@ public final class MatchingService implements AutoCloseable {
         return worker == null ? 0 : worker.flushes();
     }
 
+    /** Snapshots of an instrument the standby has stored, 0 for an unknown symbol or without a standby (RS-018). */
+    public long snapshotsReplicated(String symbol) {
+        SymbolWorker worker = workers.get(symbol);
+        return worker == null ? 0 : worker.snapshotsReplicated();
+    }
+
+    /** Snapshots of an instrument that did not reach the standby, which recovers from an older one (RS-018). */
+    public long snapshotReplicationFailures(String symbol) {
+        SymbolWorker worker = workers.get(symbol);
+        return worker == null ? 0 : worker.snapshotReplicationFailures();
+    }
+
     /** Whether an instrument stopped after a journal failure (OE-006). */
     public boolean isHalted(String symbol) {
         SymbolWorker worker = workers.get(symbol);

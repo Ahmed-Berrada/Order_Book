@@ -33,6 +33,13 @@ class ObservabilityConfiguration {
                 FunctionCounter.builder("lob.journal.flushes", service, s -> s.flushes(symbol)).tag("symbol", symbol)
                         .description("Device flushes of the command journal: one per command, or one per group (ADR-0020)")
                         .register(registry);
+                FunctionCounter.builder("lob.replication.snapshots", service, s -> s.snapshotsReplicated(symbol))
+                        .tag("symbol", symbol).description("Snapshots the standby has stored (RS-018)")
+                        .register(registry);
+                FunctionCounter.builder("lob.replication.snapshot.failures", service,
+                        s -> s.snapshotReplicationFailures(symbol)).tag("symbol", symbol)
+                        .description("Snapshots that did not reach the standby; it recovers from an older one (RS-018)")
+                        .register(registry);
                 Gauge.builder("lob.instrument.halted", service, s -> s.isHalted(symbol) ? 1 : 0).tag("symbol", symbol)
                         .description("1 if the instrument stopped after a journal failure").register(registry);
             }
