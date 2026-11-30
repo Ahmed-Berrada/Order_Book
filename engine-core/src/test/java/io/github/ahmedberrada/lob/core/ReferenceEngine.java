@@ -162,7 +162,7 @@ final class ReferenceEngine {
         }
         if (reason == null) {
             boolean isLimit = order.limitPriceTicks() != 0;
-            reason = risk(order.side(), isLimit ? order.limitPriceTicks() : order.stopPriceTicks(),
+            reason = risk(actorTrader, order.side(), isLimit ? order.limitPriceTicks() : order.stopPriceTicks(),
                     isLimit ? order.limitPriceTicks() : 0, order.quantity(), 0, false);
         }
         if (reason != null) {
@@ -234,8 +234,8 @@ final class ReferenceEngine {
                 reason = RejectReason.POST_ONLY_WOULD_TRADE;
             }
             if (reason == null) {
-                reason = risk(order.side, replace.priceTicks(), replace.priceTicks(), replace.quantity(),
-                        order.remaining, true);
+                reason = risk(order.trader, order.side, replace.priceTicks(), replace.priceTicks(),
+                        replace.quantity(), order.remaining, true);
             }
         }
         if (reason != null) {
@@ -293,9 +293,9 @@ final class ReferenceEngine {
         events.add(new CancelRejected(++lastSequence, orderId, RejectReason.UNKNOWN_ORDER));
     }
 
-    /** RK-002 for the actor's member, then RK-010 for its trader. */
-    private RejectReason risk(Side side, long notionalPrice, long collarPrice, long quantity, long replaced,
-            boolean replacing) {
+    /** RK-002 for the actor's member, then RK-010 for the order's trader (the actor's, or the replaced order's). */
+    private RejectReason risk(long trader, Side side, long notionalPrice, long collarPrice, long quantity,
+            long replaced, boolean replacing) {
         if (actor == 0) {
             return null;
         }
@@ -305,16 +305,16 @@ final class ReferenceEngine {
         RejectReason reason = limitsFailure(limits.getOrDefault(actor, MemberLimits.NONE), side, notionalPrice,
                 collarPrice, quantity, replaced, replacing, o -> o.member == actor, s -> s.member() == actor,
                 netPosition(actor));
-        if (reason != null || actorTrader == 0) {
+        if (reason != null || trader == 0) {
             return reason;
         }
-        String key = actor + "/" + actorTrader;
+        String key = actor + "/" + trader;
         if (suspendedTraders.contains(key)) {
             return RejectReason.TRADER_SUSPENDED;
         }
         return limitsFailure(traderLimits.getOrDefault(key, MemberLimits.NONE), side, notionalPrice, collarPrice,
-                quantity, replaced, replacing, o -> o.member == actor && o.trader == actorTrader,
-                s -> s.member() == actor && s.trader() == actorTrader, traderNetPosition(actor, actorTrader));
+                quantity, replaced, replacing, o -> o.member == actor && o.trader == trader,
+                s -> s.member() == actor && s.trader() == trader, traderNetPosition(actor, trader));
     }
 
     private RejectReason limitsFailure(MemberLimits l, Side side, long notionalPrice, long collarPrice, long quantity,
@@ -615,7 +615,7 @@ final class ReferenceEngine {
             reason = RejectReason.INVALID_SELF_TRADE_GROUP;
         }
         if (reason == null) {
-            reason = risk(side, isLimit ? price : 0, isLimit ? price : 0, quantity, 0, false);
+            reason = risk(actorTrader, side, isLimit ? price : 0, isLimit ? price : 0, quantity, 0, false);
         }
         if (reason != null) {
             events.add(new OrderRejected(++lastSequence, id, reason));

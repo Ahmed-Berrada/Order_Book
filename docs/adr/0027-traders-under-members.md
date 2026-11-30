@@ -61,11 +61,15 @@ A session acts for one trader, configured under its member; the member's own ses
 on a shared session (FIX party tags per order) and a kill switch per session are left for later: with one session
 per trader, the trader's kill switch is the session's. Two sessions for one trader stop the venue from starting.
 
-### 7. A replace by trader 0 is checked against the member's limits only
+### 7. A replace is checked against the trader of the order
 
-Trader `0` may replace any of its member's orders (MB-007). It is checked as trader `0`, against the member's limits
-(RK-010), even when the order is a trader's: the member acting for itself is not bound by its trader's limits, and
-the order keeps its trader for attribution.
+Trader `0` may replace any of its member's orders (MB-007). The replace is checked against the member's limits, then
+against the limits, open orders, position and suspension of the trader whose order it is (RK-010), as that trader's
+own replace would be: the replace keeps the order's trader, so it changes that trader's open orders and future
+position, and a trader's limits and kill switch would mean little if its member's own session could raise its orders
+past them. A suspended trader's orders cannot be replaced, only cancelled. The operator, member `0`, stays exempt
+from every check (RK-002). Rejected: checking such a replace as trader `0`, against the member's limits only, which
+let trader `0` take a trader's order past that trader's limits or keep a suspended trader's order working.
 
 ## Consequences
 

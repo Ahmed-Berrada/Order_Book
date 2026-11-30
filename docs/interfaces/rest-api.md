@@ -209,7 +209,8 @@ claim (`lob_trader`), acts for that trader whatever the header says: the header 
 anything else is a `403`, as is any trader from a user of the member itself. From an `ADMIN`, a trader its member
 does not have, or a trader without a member, is a `400` (AC-016). A trader cancels and replaces only its own orders
 (MB-007), and its mass cancel cancels only its own (RK-013). Its orders are checked against its member's limits,
-then its own (RK-010): the reasons are the same, plus `TRADER_SUSPENDED`. Restricted instruments, the credit limit
+then its own (RK-010): the reasons are the same, plus `TRADER_SUSPENDED`. A replace by the member itself of a
+trader's order is checked against that trader's limits and suspension too (RK-010). Restricted instruments, the credit limit
 and the throttles stay the member's.
 
 | Endpoint | Does |
