@@ -21,9 +21,11 @@ import javax.crypto.spec.SecretKeySpec;
  * direction, its type and its body: nothing can be inserted, replayed, reordered or changed on the way, and a peer
  * without the secret can neither confirm nor send anything. It is not encrypted.
  *
- * <p>Handshake: the primary sends {@code HELLO(symbol, term, nonce)}; the standby answers {@code CHALLENGE(nonce,
- * proof)}; the primary checks the standby's proof and sends its own ({@code AUTH}). Proofs and the connection key are
- * HMACs, under the secret, of a label, both nonces, the symbol and the term.
+ * <p>Handshake: the primary sends {@code HELLO(version, channel, symbol, term, nonce)}; the standby answers
+ * {@code CHALLENGE(nonce, proof)}, or refuses another protocol version; the primary checks the standby's proof and
+ * sends its own ({@code AUTH}). Proofs and the connection key are HMACs, under the secret, of a label, both nonces, the
+ * version, the channel, the symbol and the term: a connection authenticated for one channel cannot be used as the
+ * other.
  */
 final class ReplicationLink implements AutoCloseable {
 
@@ -54,30 +56,47 @@ final class ReplicationLink implements AutoCloseable {
         this.out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
     }
 
-    /** The primary's side of the handshake; throws if the standby cannot prove the secret or refuses. */
+    /** The primary's side of the handshake, for the command journal (RS-014). */
     static ReplicationLink asPrimary(Socket socket, byte[] secret, String symbol, long term) throws IOException {
+        return asPrimary(socket, secret, Replication.COMMANDS, symbol, term);
+    }
+
+    /** The primary's side of the handshake; throws if the standby cannot prove the secret or refuses. */
+    static ReplicationLink asPrimary(Socket socket, byte[] secret, byte channel, String symbol, long term)
+            throws IOException {
         ReplicationLink link = new ReplicationLink(socket, true);
         byte[] primaryNonce = nonce();
         link.out.writeByte(Replication.HELLO);
+        link.out.writeInt(Replication.VERSION);
+        link.out.writeByte(channel);
         link.out.writeUTF(symbol);
         link.out.writeLong(term);
         link.out.write(primaryNonce);
         link.out.flush();
-        Replication.expect(link.in, Replication.CHALLENGE);
+        try {
+            Replication.expect(link.in, Replication.CHALLENGE);
+        } catch (java.io.EOFException e) {
+            throw new IOException("the standby hung up on the handshake: does it speak replication protocol version "
+                    + Replication.VERSION + "? Run the same release on both", e);
+        }
+        Hello hello = new Hello(Replication.VERSION, channel, symbol, term, primaryNonce);
         byte[] standbyNonce = link.in.readNBytes(32);
         byte[] standbyProof = link.in.readNBytes(MAC_BYTES);
-        if (!MessageDigest.isEqual(standbyProof, derive(secret, "standby", primaryNonce, standbyNonce, symbol, term))) {
+        if (!MessageDigest.isEqual(standbyProof, derive(secret, "standby", hello, standbyNonce))) {
             throw new IOException("the standby could not prove the replication secret: not the standby");
         }
         link.out.writeByte(Replication.AUTH);
-        link.out.write(derive(secret, "primary", primaryNonce, standbyNonce, symbol, term));
+        link.out.write(derive(secret, "primary", hello, standbyNonce));
         link.out.flush();
-        link.key = new SecretKeySpec(derive(secret, "key", primaryNonce, standbyNonce, symbol, term), "HmacSHA256");
+        link.key = new SecretKeySpec(derive(secret, "key", hello, standbyNonce), "HmacSHA256");
         return link;
     }
 
-    /** What a primary claims in its HELLO, before it has proved anything. */
-    record Hello(String symbol, long term, byte[] nonce) {
+    /**
+     * What a primary claims in its HELLO, before it has proved anything. Of another protocol version, only the version
+     * is read: the rest of its layout is unknown.
+     */
+    record Hello(int version, byte channel, String symbol, long term, byte[] nonce) {
     }
 
     static ReplicationLink asStandby(Socket socket) throws IOException {
@@ -85,8 +104,18 @@ final class ReplicationLink implements AutoCloseable {
     }
 
     Hello readHello() throws IOException {
-        Replication.expect(in, Replication.HELLO);
-        return new Hello(in.readUTF(), in.readLong(), in.readNBytes(32));
+        byte type = in.readByte();
+        if (type == Replication.HELLO_V1) {
+            return new Hello(1, (byte) -1, "", 0, new byte[0]);
+        }
+        if (type != Replication.HELLO) {
+            throw new IOException("replication protocol: expected message " + Replication.HELLO + ", got " + type);
+        }
+        int version = in.readInt();
+        if (version != Replication.VERSION) {
+            return new Hello(version, (byte) -1, "", 0, new byte[0]);
+        }
+        return new Hello(version, in.readByte(), in.readUTF(), in.readLong(), in.readNBytes(32));
     }
 
     /** The standby's side of the handshake; returns false if the primary could not prove the secret. */
@@ -94,16 +123,14 @@ final class ReplicationLink implements AutoCloseable {
         byte[] standbyNonce = nonce();
         out.writeByte(Replication.CHALLENGE);
         out.write(standbyNonce);
-        out.write(derive(secret, "standby", hello.nonce(), standbyNonce, hello.symbol(), hello.term()));
+        out.write(derive(secret, "standby", hello, standbyNonce));
         out.flush();
         Replication.expect(in, Replication.AUTH);
         byte[] proof = in.readNBytes(MAC_BYTES);
-        if (!MessageDigest.isEqual(proof, derive(secret, "primary", hello.nonce(), standbyNonce, hello.symbol(),
-                hello.term()))) {
+        if (!MessageDigest.isEqual(proof, derive(secret, "primary", hello, standbyNonce))) {
             return false;
         }
-        key = new SecretKeySpec(derive(secret, "key", hello.nonce(), standbyNonce, hello.symbol(), hello.term()),
-                "HmacSHA256");
+        key = new SecretKeySpec(derive(secret, "key", hello, standbyNonce), "HmacSHA256");
         return true;
     }
 
@@ -172,18 +199,18 @@ final class ReplicationLink implements AutoCloseable {
         }
     }
 
-    private static byte[] derive(byte[] secret, String label, byte[] primaryNonce, byte[] standbyNonce, String symbol,
-            long term) throws IOException {
+    private static byte[] derive(byte[] secret, String label, Hello hello, byte[] standbyNonce) throws IOException {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
             mac.update(label.getBytes(StandardCharsets.US_ASCII));
             mac.update((byte) 0);
-            mac.update(primaryNonce);
+            mac.update(hello.nonce());
             mac.update(standbyNonce);
-            mac.update(symbol.getBytes(StandardCharsets.UTF_8));
+            mac.update(ByteBuffer.allocate(5).putInt(hello.version()).put(hello.channel()).array());
+            mac.update(hello.symbol().getBytes(StandardCharsets.UTF_8));
             mac.update((byte) 0);
-            mac.update(ByteBuffer.allocate(8).putLong(term).array());
+            mac.update(ByteBuffer.allocate(8).putLong(hello.term()).array());
             return mac.doFinal();
         } catch (GeneralSecurityException e) {
             throw new IOException("HmacSHA256 is required of every JVM", e);

@@ -50,13 +50,17 @@ public final class JournaledEngine implements AutoCloseable {
     private final DirectoryLock lock;
     private final JournalSealer sealer;                 // null without sealing (RS-013)
     private final ReplicationClient replica;            // null without a standby (RS-014)
+    private final SnapshotReplicator snapshotReplica;   // null without a standby (RS-018)
+    private long snapshotToOffer;                       // a snapshot not yet offered to the standby, or 0
 
     private JournaledEngine(MatchingEngine engine, JournalOptions options, TimeSource timeSource,
             FrameWriter commands, FrameWriter events, SnapshotStore snapshots, RecoveryReport recovery,
-            long lastTimestampMicros, DirectoryLock lock, JournalSealer sealer, ReplicationClient replica) {
+            long lastTimestampMicros, DirectoryLock lock, JournalSealer sealer, ReplicationClient replica,
+            SnapshotReplicator snapshotReplica) {
         this.lock = lock;
         this.sealer = sealer;
         this.replica = replica;
+        this.snapshotReplica = snapshotReplica;
         this.engine = engine;
         this.options = options;
         this.timeSource = timeSource;
@@ -181,12 +185,20 @@ public final class JournaledEngine implements AutoCloseable {
             RecoveryReport report = new RecoveryReport(
                     snapshotSequence, replayed, reader.lastSequence(), missingBatches.size(), tornBytes);
             ReplicationClient replica = null;
+            SnapshotReplicator snapshotReplica = null;
             if (options.replication() != null) {
                 // RS-015: an instrument that cannot replicate does not open. Comparing and catching up whole
                 // journals happens here, under its own deadline, not in the first command's.
                 try {
                     replica = new ReplicationClient(directory, instrument.symbol(), options.replication());
                     replica.connect(reader.lastSequence());
+                    snapshotReplica = new SnapshotReplicator(directory, instrument.symbol(), options.replication());
+                    if (snapshotSequence > 0) {
+                        // RS-018: the snapshot recovery started from, if the standby lacks it; the journals are whole
+                        // up to the last command, which the standby now holds.
+                        snapshotReplica.offer(new SnapshotReplicator.Offer(snapshotSequence, commandWriter.length(),
+                                eventWriter.length()));
+                    }
                 } catch (IOException | RuntimeException e) {
                     if (replica != null) {
                         replica.close();
@@ -201,7 +213,7 @@ public final class JournaledEngine implements AutoCloseable {
                 }
             }
             return new JournaledEngine(engine, options, timeSource, commandWriter, eventWriter, snapshots,
-                    report, reader.lastTimestampMicros(), lock, sealer, replica);
+                    report, reader.lastTimestampMicros(), lock, sealer, replica, snapshotReplica);
         }
     }
 
@@ -276,6 +288,7 @@ public final class JournaledEngine implements AutoCloseable {
             unflushedBatches.add(Codec.encodeBatch(batch));
         } else {
             record(Codec.encodeBatch(batch));
+            offerSnapshot();
         }
         return batch;
     }
@@ -289,6 +302,7 @@ public final class JournaledEngine implements AutoCloseable {
             events.append(encodedBatch);
             if (options.snapshotInterval() > 0 && ++commandsSinceSnapshot >= options.snapshotInterval()) {
                 snapshots.write(lastCommandSequence, engine.snapshot());
+                snapshotToOffer = lastCommandSequence;
                 commandsSinceSnapshot = 0;
                 seal();                             // RS-013: a seal at every snapshot
             }
@@ -340,6 +354,20 @@ public final class JournaledEngine implements AutoCloseable {
             record(batch);                          // a failure here stops the instance; the commands stay flushed
         }
         unflushedBatches.clear();
+        offerSnapshot();
+    }
+
+    /**
+     * Hands the standby's sender the newest snapshot not yet offered (RS-018), once every command up to it is on the
+     * standby and has its events recorded here: the journal lengths of the offer then cover the snapshot. Never blocks,
+     * never fails: the snapshot is sent off this thread, on a connection of its own.
+     */
+    private void offerSnapshot() {
+        if (snapshotReplica == null || snapshotToOffer == 0 || failed || unsynced || !unflushedBatches.isEmpty()) {
+            return;
+        }
+        snapshotReplica.offer(new SnapshotReplicator.Offer(snapshotToOffer, commands.length(), events.length()));
+        snapshotToOffer = 0;
     }
 
     /** Sends the standby what it lacks and waits for its confirmation; a failure stops this instance (RS-015). */
@@ -395,6 +423,29 @@ public final class JournaledEngine implements AutoCloseable {
         return flushes;
     }
 
+    /** Snapshots the standby has stored (RS-018), 0 without one; safe to read from any thread. */
+    public long snapshotsReplicated() {
+        return snapshotReplica == null ? 0 : snapshotReplica.replicated();
+    }
+
+    /**
+     * Snapshots that did not reach the standby (RS-018), 0 without one; safe to read from any thread. The instrument
+     * goes on: a promoted standby would recover from an older snapshot, replaying more.
+     */
+    public long snapshotReplicationFailures() {
+        return snapshotReplica == null ? 0 : snapshotReplica.failures();
+    }
+
+    /** Why the latest snapshot that did not reach the standby failed, or null (RS-018); safe from any thread. */
+    public IOException snapshotReplicationFailure() {
+        return snapshotReplica == null ? null : snapshotReplica.lastFailure();
+    }
+
+    /** The standby's snapshot sender, or null without a standby: for tests. */
+    SnapshotReplicator snapshotReplicator() {
+        return snapshotReplica;
+    }
+
     /** Writes a snapshot of the current state now (RS-005). */
     public void snapshot() {
         requireUsable();
@@ -403,8 +454,10 @@ public final class JournaledEngine implements AutoCloseable {
         } catch (IOException e) {
             throw stop("snapshot write failed", e);
         }
+        snapshotToOffer = lastCommandSequence;
         commandsSinceSnapshot = 0;
         seal();
+        offerSnapshot();
     }
 
     /**
@@ -481,6 +534,9 @@ public final class JournaledEngine implements AutoCloseable {
                 }
             }
         } finally {
+            if (snapshotReplica != null) {
+                snapshotReplica.close();
+            }
             if (replica != null) {
                 replica.close();
             }

@@ -84,6 +84,27 @@ class ReplicationTlsTest {
     }
 
     @Test
+    @Rulebook({"RS-017", "RS-018"})
+    void snapshotsTravelOverTlsToo() throws Exception {
+        standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, SECRET, tls(standbyKey, trustPrimary));
+        Path directory = primaryRoot.resolve(INSTRUMENT.symbol());
+        try (JournaledEngine engine = JournaledEngine.open(directory, INSTRUMENT, new JournalOptions(FsyncPolicy.GROUP,
+                2, null, new ReplicationTarget("127.0.0.1", standby.port(), SECRET, Duration.ofSeconds(5),
+                        tls(primaryKey, trustStandby))), new ManualClock(1_759_910_400_000_000L))) {
+            engine.process(new LimitOrder(Side.BUY, 100, 1));
+            engine.process(new LimitOrder(Side.SELL, 101, 1));
+            engine.sync();
+            for (int wait = 0; engine.snapshotsReplicated() == 0 && wait < 2_000; wait++) {
+                Thread.sleep(10);
+            }
+            assertThat(engine.snapshotsReplicated()).isEqualTo(1);
+        }
+        Path snapshot = SnapshotStore.file(directory, 2);
+        assertThat(Files.readAllBytes(standbyRoot.resolve(INSTRUMENT.symbol()).resolve(snapshot.getFileName())))
+                .isEqualTo(Files.readAllBytes(snapshot));
+    }
+
+    @Test
     void eachEndRefusesAPeerItDoesNotTrust() throws IOException {
         standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, SECRET, tls(standbyKey, trustPrimary));
         assertThatThrownBy(() -> primary(tls(strangerKey, trustStandby))).as("a primary the standby does not trust")

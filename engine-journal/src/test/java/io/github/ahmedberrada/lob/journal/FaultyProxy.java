@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A TCP proxy between a primary and its standby that can fail the way networks do: cut the connection after a number
- * of bytes from the primary (a partition mid-message), or delay everything (a slow standby).
+ * of bytes from the primary (a partition mid-message), delay everything (a slow standby), or accept new connections and
+ * forward nothing on them (a standby that stops answering one connection only).
  */
 final class FaultyProxy implements AutoCloseable {
 
@@ -21,6 +22,7 @@ final class FaultyProxy implements AutoCloseable {
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
     private volatile long cutAfterBytes = Long.MAX_VALUE;
     private volatile long delayMillis;
+    private volatile boolean stallNew;
     private final AtomicLong forwarded = new AtomicLong();
 
     FaultyProxy(int targetPort) throws IOException {
@@ -48,10 +50,19 @@ final class FaultyProxy implements AutoCloseable {
         delayMillis = millis;
     }
 
+    /** Connections accepted from now on are held open, and nothing on them is forwarded. */
+    void stallNewConnections() {
+        stallNew = true;
+    }
+
     private void accept() {
         while (!server.isClosed()) {
             try {
                 Socket client = server.accept();
+                if (stallNew) {
+                    sockets.add(client);
+                    continue;
+                }
                 Socket upstream = new Socket(InetAddress.getLoopbackAddress(), target);
                 sockets.add(client);
                 sockets.add(upstream);
