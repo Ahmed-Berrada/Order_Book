@@ -18,6 +18,10 @@ One directory per instrument:
 └── snapshot-<20-digit sequence>.snap        engine state after that command (the 2 newest are kept)
 ```
 
+A standby (RS-014) holds the same directory per instrument, with `replication.term` (RS-016): `commands.journal` and
+`commands.seal` byte for byte, and, best effort, the 2 newest snapshots it received with `events.journal` up to them
+(RS-018), a prefix of the primary's. Promoted, recovery completes the event journal from the commands.
+
 `commands.seal` is made of frames like the journals. The first holds `LOBSEAL1` (8 ASCII bytes) and the
 instrument's symbol (UTF-8). Each later one is a seal of 120 bytes: the journal length it covers (8), the last
 command sequence (8), the time in microseconds since the epoch (8), the SHA-256 of the command journal's first

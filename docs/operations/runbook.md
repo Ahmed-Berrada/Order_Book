@@ -156,7 +156,10 @@ On the venue: `lob.replication.standby-host`, `lob.replication.standby-port` (98
 the venue's key, and the CA of the standby's certificate (RS-017). A standby beyond loopback without TLS stops the
 venue at start-up, unless `lob.replication.allow-clear-text=true` says the network is encrypted already.
 Start the standby first: an instrument whose standby cannot be brought up to date does not open (RS-015). Bind it to
-the private interface only.
+the private interface only. Each instrument uses two connections to it: the command journal, synchronous, and its
+snapshots with the event journal up to them, best effort (RS-018). Run the same release on both: `replication
+protocol version 1, this standby speaks version 2` means the venue was not upgraded, `the standby hung up on the
+handshake` that the standby was not; stop the venue, upgrade the other, and start the standby first.
 
 ## Failing over to the standby
 
@@ -168,8 +171,10 @@ acknowledged command is on the standby. If the primary's machine or disk is lost
 2. Stop the standby (`lob-replica`), then promote it:
    `java -cp "$CP" io.github.ahmedberrada.lob.journal.ReplicaTool <standby-root>`, which prints each instrument's new
    term. It promotes every instrument or none: if one is still locked, it changes nothing.
-3. Start the venue on the standby's root as data directory (`LOB_DATA_DIR`). Recovery rebuilds every instrument from
-   its command journal; with sealing (RS-013), its seals are checked.
+3. Start the venue on the standby's root as data directory (`LOB_DATA_DIR`). Recovery starts every instrument from
+   its newest replicated snapshot (`snapshot-*.snap` in its directory), replays the commands after it and completes
+   the event journal from them (RS-018, RS-007); a damaged snapshot is skipped for the older one, or for the whole
+   journal (RS-005). With sealing (RS-013), its seals are checked.
 4. Point members at the new primary, and give it a new standby (`lob.replication.*`): an empty directory on another
    machine, seeded with the new term before the standby starts:
    `java -cp "$CP" io.github.ahmedberrada.lob.journal.ReplicaTool --term <new-term> <new-standby-root>`. Unseeded,
@@ -179,6 +184,19 @@ acknowledged command is on the standby. If the primary's machine or disk is lost
 `the standby refused: fenced` in a primary's log means it was deposed: stop it. `the standby is ahead` means the
 standby holds more than this primary (possible only with `fsync: OS`): promote the standby instead. `differs from
 this primary's`: the standby holds another history; give it an empty directory.
+
+## A snapshot does not reach the standby
+
+**Alert:** `SnapshotNotReplicated` (`lob_replication_snapshot_failures_total` rose). **Effect:** none on trading: the
+instrument goes on and acknowledges as before (RS-018). The standby keeps its older snapshot, or none, so a failover
+now would replay more commands, and take longer.
+
+The log names the instrument and the cause (`a snapshot did not reach the standby`). Usually the standby's disk is
+full or failing, or the link was cut: the command link, which shares both, halts the instrument if it is the link
+(RS-015). A declined snapshot (`needs ... bytes of commands.journal`) means the standby's command journal is behind,
+which should not happen while the instrument trades. Fix the cause; the next snapshot is sent on a new connection,
+and every instrument sends its latest when the venue restarts. `lob_replication_snapshots_total` rising again shows
+it is fixed.
 
 ## Backups and retention
 

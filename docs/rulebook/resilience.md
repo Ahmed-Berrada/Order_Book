@@ -104,8 +104,9 @@ waits until the standby has them on its device. An acknowledged command is there
 loses no acknowledged command. A standby that connects or reconnects is first checked to hold a prefix of the
 primary's files, then brought up to date; one that holds anything else is refused. That happens when the instrument
 opens, under its own deadline (10 minutes), before any command. Both ends prove a secret they share, and every
-message after that is authenticated, so nothing else can confirm a command or write to the standby. The standby stores the bytes and nothing else; promoted, its directory is opened as any
-venue's, and recovery rebuilds the event journal, snapshots and book from the commands (RS-002, RS-007).
+message after that is authenticated, so nothing else can confirm a command or write to the standby. The standby stores the bytes and never interprets them; promoted, its directory is opened as any
+venue's, and recovery rebuilds the event journal and book from the commands (RS-002, RS-007), from its newest
+replicated snapshot (RS-018).
 
 **RS-015: No standby, no acknowledgement.** If the standby cannot be reached, refuses, or does not confirm within the
 timeout (2 s by default), the commands waiting have an unknown outcome (they are on the primary, perhaps not on the
@@ -130,4 +131,16 @@ beyond loopback refuses to start with the link in clear, unless `lob.replication
 the network carrying it is already encrypted; and it checks again at every connection, on the address it actually
 reached, so a name that resolved to loopback at start-up cannot later take the link elsewhere in clear. TLS store
 settings without `lob.replication.tls.enabled=true` stop the venue at start-up rather than being ignored.
+
+**RS-018: Replicated snapshots.** With a standby, each snapshot the primary writes (RS-005) is sent to the standby
+with the event journal up to it, on a second connection, off the instrument's thread, once every command up to it is
+on the standby; when an instrument opens, the snapshot its recovery started from is sent if the standby lacks it. The
+standby takes a snapshot only once the commands up to it are on its device, forces the events before the snapshot, and
+writes the snapshot whole, its SHA-256 checked, before renaming it: on its device no snapshot is ahead of its event
+journal, nor its event journal ahead of its command journal. It keeps the 2 newest, as the primary does. This is best
+effort: a snapshot that cannot be sent is logged and counted, and the instrument neither halts nor waits for it;
+acknowledgements wait for the command journal only (RS-014, RS-015). Promoted, the standby recovers from its newest
+usable snapshot and replays only the commands after it, completing the event journal from them (RS-007); a damaged
+snapshot is ignored for an older one or a full replay, as on any venue (RS-005). Both ends name the version of the
+replication protocol they speak, and a peer of another version is refused, with both versions in the refusal.
 
