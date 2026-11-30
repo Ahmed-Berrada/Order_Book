@@ -473,6 +473,20 @@ class TransactionReportsTest {
 
     @Test
     @Rulebook("TR-006")
+    void aByteOrderMarkBeforeTheFirstReferenceIsNotPartOfIt() throws Exception {
+        Path list = Files.writeString(directory.resolve("references-bom.txt"),
+                "\uFEFFPTX0000000000000000004S\nPTX0000000000000000009B\n", StandardCharsets.UTF_8);
+        assertThat(cancel(directory, reporting(), list)).isZero();
+        assertThat(statuses(parse(out))).containsExactly("Cxl PTX0000000000000000004S " + MEMBER1,
+                "Cxl PTX0000000000000000009B " + MEMBER2);
+        Path later = Files.writeString(directory.resolve("references-bom-later.txt"),
+                "PTX0000000000000000009B\n\uFEFFPTX0000000000000000004S\n", StandardCharsets.UTF_8);
+        assertThat(cancel(directory, reporting(), later)).as("only before the first line").isEqualTo(1);
+        assertThat(err).contains("references line 2: this line is not");
+    }
+
+    @Test
+    @Rulebook("TR-006")
     void aReferenceThatNamesNoReportSentRefusesTheWholeDocument() throws Exception {
         Path data = reporting();
         String[][] cases = {
@@ -571,6 +585,20 @@ class TransactionReportsTest {
                 submitted.toString())).as("the corrected data are checked as for a new report").isEqualTo(1);
         assertThat(out).isEmpty();
         assertThat(err).contains("member.4.trader.1.scheme is missing").doesNotContain(HANS);
+    }
+
+    @Test
+    @Rulebook({"TR-007", "TR-003"})
+    void whatTheCorrectionsLeaveOutIsOfTheListedReportsOnly() throws Exception {
+        Path journals = writeTraders();
+        assertThat(correct(journals, traders(), references("PTX0000000000000000004S"))).isZero();
+        assertThat(err).as("trader 7 decided and executed: the other sides' traders are not corrected")
+                .contains("note: 1 report(s) cancelled, 1 reported anew", "trading capacity")
+                .doesNotContain(TransactionReports.NOT_HELD_EXECUTION, TransactionReports.NOT_HELD_DECISION);
+        assertThat(correct(journals, traders(), references("PTX0000000000000000004S", "PTX0000000000000000006B")))
+                .isZero();
+        assertThat(err).as("member 3 entered its order itself, trader 0")
+                .contains(TransactionReports.NOT_HELD_EXECUTION, TransactionReports.NOT_HELD_DECISION);
     }
 
     @Test

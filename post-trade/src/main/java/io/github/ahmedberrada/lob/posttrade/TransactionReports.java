@@ -5,9 +5,11 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -78,7 +80,7 @@ final class TransactionReports {
      * the order of the trades, whatever the order of the list (TR-004).
      *
      * @param references the lines of the list: one transaction reference number per line, blank lines and lines
-     *                   starting with {@code #} ignored
+     *                   starting with {@code #} ignored, as is a byte order mark before the first
      * @param corrected  the corrected reference data, or null for cancellations only
      * @throws IllegalArgumentException if a line names no report of the submitted data, a reference is listed twice,
      *                                  or the list names none; never repeating a line that is not a reference
@@ -89,8 +91,8 @@ final class TransactionReports {
         Map<String, Integer> listed = new HashMap<>();
         String form = Pattern.quote(submitted.symbol()) + "[0-9]{19}[BS]";
         for (int i = 0; i < references.size(); i++) {
-            String reference = references.get(i).strip();
-            if (reference.isEmpty() || reference.startsWith("#")) {
+            String reference = entry(references, i);
+            if (reference.isEmpty()) {
                 continue;
             }
             int line = i + 1;
@@ -120,6 +122,33 @@ final class TransactionReports {
             }
         }
         return wrap(blocks);
+    }
+
+    /**
+     * The records whose reports these references name, in their order: those a cancellation or correction is about,
+     * whatever else the journals hold (TR-006, TR-007).
+     */
+    static List<TradeRecord> listed(List<TradeRecord> records, List<String> references) {
+        Set<String> listed = new HashSet<>();
+        for (int i = 0; i < references.size(); i++) {
+            listed.add(entry(references, i));
+        }
+        return records.stream()
+                .filter(r -> listed.contains(tradeCode(r) + (r.side() == Side.BUY ? "B" : "S")))
+                .toList();
+    }
+
+    /**
+     * Line {@code i} of a references list, stripped: empty if blank or a comment. A byte order mark before the first
+     * line, which some editors write in UTF-8, is not part of it.
+     */
+    private static String entry(List<String> references, int i) {
+        String line = references.get(i);
+        if (i == 0 && line.startsWith("\uFEFF")) {
+            line = line.substring(1);
+        }
+        line = line.strip();
+        return line.startsWith("#") ? "" : line;
     }
 
     /** A report as written: its reference, executing and submitting entities (TR-006), and its XML. */

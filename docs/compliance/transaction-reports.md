@@ -53,7 +53,8 @@ event sequence and the side (TR-001), so the same journals give the same referen
 recomputes the reports sent from the journals and the reference data they were sent with:
 
 ```bash
-# references.txt: one transaction reference number per line; blank lines and lines starting with # are ignored
+# references.txt (UTF-8, with or without a byte order mark): one transaction reference number per line;
+# blank lines and lines starting with # are ignored
 java -cp "$CP" io.github.ahmedberrada.lob.posttrade.PostTradeTool cancellations <data-directory>/AAPL \
   --tick-size 0.01 --reporting reporting-as-sent.properties --references references.txt > AAPL-cancel.xml
 java -cp "$CP" io.github.ahmedberrada.lob.posttrade.PostTradeTool corrections <data-directory>/AAPL \
@@ -67,6 +68,8 @@ java -cp "$CP" io.github.ahmedberrada.lob.posttrade.PostTradeTool corrections <d
   `--reporting` data), then the `New` from the corrected `--reporting` data, under the same reference (TR-007). A
   member that the corrected data mark as an investment firm gets only the `Cxl`. This is how a report is corrected
   once reference data are fixed: a wrong LEI, a trader's code, a trader newly marked as the decision maker.
+  Standard error lists the fields left out of the listed reports reported anew, not of the journal's other trades
+  (TR-003).
 
 Both come in the order of the trades, whatever the order of the list, so the same journals, data and list give the
 same bytes (TR-004). A reference that names no report of the data as sent (another instrument's, a side of an

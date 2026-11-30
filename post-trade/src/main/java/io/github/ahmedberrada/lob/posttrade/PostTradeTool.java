@@ -32,7 +32,9 @@ import java.util.Optional;
  * listed in {@code --references}, as the reference data given gave them (TR-006); {@code corrections} cancels them as
  * the {@code --submitted} data gave them (by default the same) and reports them anew from {@code --reporting}
  * (TR-007).
- * Exit codes: 0 success, 1 unreadable or unbalanced journal, 2 usage error.
+ * Exit codes: 0 success; 1 unreadable or unbalanced journal, unreadable or refused reporting data (another
+ * instrument's, a member or trader without them: TR-002, TR-005) or unreadable or refused references (one that names
+ * no report sent, one listed twice, none: TR-006); 2 usage error.
  */
 public final class PostTradeTool {
 
@@ -182,7 +184,8 @@ public final class PostTradeTool {
                 : ", " + anew + " reported anew from the corrected reference data (TR-007)"));
         if (anew > 0) {
             err.println("note: the venue does not hold, and these reports leave out (TR-003): "
-                    + String.join("; ", TransactionReports.leftOut(records, corrected)));
+                    + String.join("; ", TransactionReports.leftOut(TransactionReports.listed(records, references),
+                            corrected)));
         }
         return OK;
     }
