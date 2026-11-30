@@ -43,6 +43,8 @@ class OrderController {
 
     /** The member an order is entered for; absent means the operator, or the caller's own member (MB-001, AC-005). */
     static final String MEMBER_HEADER = "X-Member-Id";
+    /** The trader of that member an order is entered for; absent means the member itself, trader 0 (AC-016). */
+    static final String TRADER_HEADER = "X-Trader-Id";
 
     private final MatchingService service;
     private final TracedCommands commands;
@@ -57,10 +59,11 @@ class OrderController {
     @PostMapping
     CompletableFuture<ResponseEntity<OrderResponse>> placeOrder(
             @PathVariable String symbol, @RequestHeader(name = MEMBER_HEADER, required = false) @PositiveOrZero Long memberHeader,
+            @RequestHeader(name = TRADER_HEADER, required = false) @PositiveOrZero Long traderHeader,
             Authentication authentication,
             @Valid @RequestBody OrderRequest request) {
         InstrumentConfig instrument = instrument(symbol);
-        return commands.submit(symbol, request.toCommand(instrument), members.resolve(authentication, memberHeader)).thenApply(batch -> {
+        return commands.submit(symbol, request.toCommand(instrument), members.resolve(authentication, memberHeader, traderHeader)).thenApply(batch -> {
             if (batch.events().getFirst() instanceof OrderRejected rejected) {
                 throw new OrderRejectedException(rejected.orderId(), rejected.reason());
             }
@@ -73,8 +76,9 @@ class OrderController {
     @DeleteMapping("/{orderId}")
     CompletableFuture<CancelResponse> cancelOrder(@PathVariable String symbol, @PathVariable long orderId,
             @RequestHeader(name = MEMBER_HEADER, required = false) @PositiveOrZero Long memberHeader,
+            @RequestHeader(name = TRADER_HEADER, required = false) @PositiveOrZero Long traderHeader,
             Authentication authentication) {
-        return commands.submit(symbol, new CancelOrder(orderId), members.resolve(authentication, memberHeader)).thenApply(batch -> {
+        return commands.submit(symbol, new CancelOrder(orderId), members.resolve(authentication, memberHeader, traderHeader)).thenApply(batch -> {
             Event event = batch.events().getFirst();
             if (event instanceof CancelRejected) {
                 throw new OrderNotRestingException(orderId);
@@ -86,7 +90,8 @@ class OrderController {
     }
 
     /**
-     * Cancels all the caller's open orders in the instrument, on one side or both (RK-006). The operator (an
+     * Cancels all the caller's open orders in the instrument, on one side or both (RK-006); a trader's, that trader's
+     * only (RK-013). The operator (an
      * {@code ADMIN} naming no member) cancels every member's orders, and must say so with {@code allMembers=true}:
      * a forgotten header must not empty the book.
      */
@@ -94,6 +99,7 @@ class OrderController {
     CompletableFuture<MassCancelResponse> massCancel(@PathVariable String symbol,
             @RequestParam(required = false) String side, @RequestParam(defaultValue = "false") boolean allMembers,
             @RequestHeader(name = MEMBER_HEADER, required = false) @PositiveOrZero Long memberHeader,
+            @RequestHeader(name = TRADER_HEADER, required = false) @PositiveOrZero Long traderHeader,
             Authentication authentication) {
         Side parsed;
         try {
@@ -101,13 +107,13 @@ class OrderController {
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "side must be BUY or SELL");
         }
-        long member = members.resolve(authentication, memberHeader);
-        if ((member == 0) != allMembers) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, member == 0
+        MemberResolver.Party party = members.resolve(authentication, memberHeader, traderHeader);
+        if ((party.memberId() == 0) != allMembers) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, party.memberId() == 0
                     ? "a mass cancel by the operator cancels every member's orders: name a member, or pass allMembers=true"
                     : "allMembers=true is for the operator only");
         }
-        return commands.submit(symbol, new MassCancel(parsed), member)
+        return commands.submit(symbol, new MassCancel(parsed), party)
                 .thenApply(batch -> {
                     MassCancelled summary = (MassCancelled) batch.events().getFirst();
                     List<Long> ids = batch.events().stream().filter(OrderCancelled.class::isInstance)
@@ -120,10 +126,11 @@ class OrderController {
     @PutMapping("/{orderId}")
     CompletableFuture<ReplaceResponse> replaceOrder(@PathVariable String symbol, @PathVariable long orderId,
             @RequestHeader(name = MEMBER_HEADER, required = false) @PositiveOrZero Long memberHeader,
+            @RequestHeader(name = TRADER_HEADER, required = false) @PositiveOrZero Long traderHeader,
             Authentication authentication,
             @Valid @RequestBody ReplaceRequest request) {
         InstrumentConfig instrument = instrument(symbol);
-        return commands.submit(symbol, request.toCommand(orderId, instrument), members.resolve(authentication, memberHeader)).thenApply(batch -> {
+        return commands.submit(symbol, request.toCommand(orderId, instrument), members.resolve(authentication, memberHeader, traderHeader)).thenApply(batch -> {
             if (batch.events().getFirst() instanceof ReplaceRejected rejected) {
                 if (rejected.reason() == RejectReason.UNKNOWN_ORDER) {
                     throw new OrderNotRestingException(orderId);

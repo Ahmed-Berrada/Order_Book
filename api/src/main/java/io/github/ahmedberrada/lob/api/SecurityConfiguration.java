@@ -41,6 +41,8 @@ class SecurityConfiguration {
     private static final Pattern PREFIXED_HASH = Pattern.compile("^\\{[a-z0-9]+}.+");
     /** The authority that names the member of a user (AC-005). */
     static final String MEMBER_AUTHORITY = "MEMBER:";
+    /** The authority that names the trader of its member a user acts for, if not the member itself (AC-016). */
+    static final String TRADER_AUTHORITY = "TRADER:";
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -107,9 +109,18 @@ class SecurityConfiguration {
                 throw new IllegalStateException("the member user " + user.name() + " acts for member "
                         + user.memberId() + ", which is not in lob.members (AC-015)");
             }
+            if (user.traderId() > 0 && (admin || !user.roles().contains(LobProperties.Role.MEMBER))) {
+                throw new IllegalStateException("the user " + user.name() + " names a trader-id but is not a "
+                        + "MEMBER user: only a member's user acts for one of its traders (AC-016)");
+            }
+            if (!properties.hasTrader(user.memberId(), user.traderId())) {
+                throw new IllegalStateException("the member user " + user.name() + " acts for trader "
+                        + user.traderId() + ", which is not a trader of member " + user.memberId()
+                        + " in lob.members (AC-016)");
+            }
             users.add(org.springframework.security.core.userdetails.User.withUsername(user.name())
                     .password(user.password())
-                    .authorities(authorities(user.name(), user.roles(), user.memberId())).build());
+                    .authorities(authorities(user.name(), user.roles(), user.memberId(), user.traderId())).build());
         }
         return new InMemoryUserDetailsManager(users);
     }
@@ -125,6 +136,12 @@ class SecurityConfiguration {
      */
     static List<org.springframework.security.core.GrantedAuthority> authorities(String name,
             List<LobProperties.Role> roles, long memberId) {
+        return authorities(name, roles, memberId, 0);
+    }
+
+    /** Like {@link #authorities(String, List, long)}, for a trader of the member other than 0 (AC-016). */
+    static List<org.springframework.security.core.GrantedAuthority> authorities(String name,
+            List<LobProperties.Role> roles, long memberId, long traderId) {
         Set<String> names = new LinkedHashSet<>();
         for (LobProperties.Role role : roles) {
             switch (role) {
@@ -145,6 +162,9 @@ class SecurityConfiguration {
                 throw new IllegalStateException("the member user " + name + " needs a member ID (member-id)");
             }
             names.add(MEMBER_AUTHORITY + memberId);
+            if (traderId > 0) {
+                names.add(TRADER_AUTHORITY + traderId);
+            }
         }
         return AuthorityUtils.createAuthorityList(names.toArray(String[]::new));
     }
@@ -171,7 +191,8 @@ class SecurityConfiguration {
             LobProperties.OidcProperties oidc = properties.security().oidc();
             // Its own manager: a refused token is audited once (AC-006), never handed on to the Basic provider.
             JwtAuthenticationProvider tokens = new JwtAuthenticationProvider(BearerTokens.decoder(oidc));
-            tokens.setJwtAuthenticationConverter(BearerTokens.converter(oidc, properties.memberIds()));
+            tokens.setJwtAuthenticationConverter(BearerTokens.converter(oidc, properties.memberIds(),
+                    properties.traderIds()));
             ProviderManager manager = new ProviderManager(tokens);
             manager.setAuthenticationEventPublisher(new DefaultAuthenticationEventPublisher(events));
             http.oauth2ResourceServer(o -> o.jwt(j -> j.authenticationManager(manager)));

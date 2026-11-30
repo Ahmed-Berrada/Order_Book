@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
  * {@code unknown} for a symbol that is not listed), {@code lob.command} and
  * {@code lob.outcome}: {@code accepted}, {@code rejected} (by the engine; journaled), {@code refused} (before the
  * journal) or {@code unknown} (a failed write). High-cardinality keys (span only): {@code lob.member},
- * {@code lob.command.sequence}, the command's position in the instrument's journal, and {@code lob.refusal}.
+ * {@code lob.trader}, {@code lob.command.sequence}, the command's position in the instrument's journal, and {@code lob.refusal}.
  */
 @Component
 class TracedCommands {
@@ -46,6 +46,12 @@ class TracedCommands {
     }
 
     CompletableFuture<EventBatch> submit(String symbol, Command command, long memberId) {
+        return submit(symbol, command, new MemberResolver.Party(memberId, 0));
+    }
+
+    /** For a trader of a member (MB-005); trader 0 is the member itself. */
+    CompletableFuture<EventBatch> submit(String symbol, Command command, MemberResolver.Party party) {
+        long memberId = party.memberId();
         String type = command.getClass().getSimpleName();
         Observation observation = Observation.createNotStarted(NAME, registry)
                 .contextualName("lob " + type)
@@ -53,10 +59,11 @@ class TracedCommands {
                 .lowCardinalityKeyValue("symbol", service.instrument(symbol).isPresent() ? symbol : "unknown")
                 .lowCardinalityKeyValue("lob.command", type)
                 .highCardinalityKeyValue("lob.member", Long.toString(memberId))
+                .highCardinalityKeyValue("lob.trader", Long.toString(party.traderId()))
                 .start();
         CompletableFuture<EventBatch> result;
         try (Observation.Scope scope = observation.openScope()) {
-            result = service.submit(symbol, command, memberId, null);
+            result = service.submit(symbol, command, memberId, party.traderId(), null);
         } catch (RuntimeException e) {
             observation.lowCardinalityKeyValue("lob.outcome", "refused").error(e).stop();
             throw e;
@@ -85,6 +92,7 @@ class TracedCommands {
         }
         Event first = batch.events().getFirst();
         return first instanceof OrderRejected || first instanceof ReplaceRejected || first instanceof CancelRejected
-                || first instanceof MemberCommandRejected || first instanceof PhaseChangeRejected;
+                || first instanceof MemberCommandRejected || first instanceof PhaseChangeRejected
+                || first instanceof io.github.ahmedberrada.lob.core.TraderCommandRejected;
     }
 }
