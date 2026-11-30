@@ -1,0 +1,80 @@
+# ADR-0027: Traders under members
+
+- Status: accepted
+- Date: 2026-11-30
+
+## Context
+
+A member is a firm; its orders are entered by desks, traders and algorithms that the venue so far could not tell
+apart. RTS 6 asks for limits and a kill functionality that can reach a trader or an algorithm, not only the whole
+firm, and RTS 22 and RTS 24 identify who decided and who executed. Rules:
+[`members-and-risk.md`](../rulebook/members-and-risk.md) (MB-005 to MB-008, RK-009 to RK-013) and
+[`access-control.md`](../rulebook/access-control.md) (AC-016).
+
+## Decisions
+
+### 1. The trader is a second argument of the engine, next to the member
+
+`process(command, member, trader)`, with `process(command, member)` meaning trader `0`. The trader is kept on each
+order and parked stop, named in trades and mass cancels, and recorded with each journal entry and event batch, as
+the member is (ADR-0015 §3). Three alternatives were rejected:
+
+- **A field of every command.** Every command and its codec would change, and a caller could put any trader in
+  it; the trader is who sends the command, not what it says, like the member.
+- **Traders as members.** Their limits would not narrow the firm's, positions and credit would be split, and
+  self-trade prevention between two desks of one firm would be lost.
+- **A gate in front of the engine.** Trader limits and positions depend on state that must replay exactly; outside
+  the engine they would need their own journal and snapshots (ADR-0015 §1).
+
+### 2. Trader 0 is the member itself
+
+Every existing caller, journal and snapshot means trader `0`, so they keep their meaning without a migration, as
+member `0` is the operator. A trader other than `0` for member `0`, or a negative one, is refused by the call; in a
+journal it is corruption.
+
+### 3. What stays the member's
+
+Self-trade prevention (all of a member's sessions share its group, the member ID), the member's position (RK-003),
+its kill switch (which still cancels and blocks every trader, and is checked first), its credit limit (RK-008), its
+throttles (OE-008 to OE-010) and its restricted instruments (RK-007). Traders share them. A trader's own limits are
+the five of RK-001 over its own orders and position, checked after the member's: they only narrow. Per-trader credit
+limits and throttles are left for later; they would need their own reservations and counters at ingress.
+
+### 4. Journal format 10 adds, it does not change the layout
+
+A venue keeps appending to the files of its old version, and every record is read with the newest layout, so the
+trader is appended at the end of each command record and event batch, with new event codes for the trade and mass
+cancel that carry traders; a record without it reads as trader `0`. Rewriting or rolling the files would break the
+seal over each file's SHA-256 (RS-013) and the byte-for-byte replication stream (RS-014). Snapshots are written whole
+with a header, so they are read by their version: a version 9 snapshot has no traders. A version 9 binary refuses
+version 10 records rather than misread them: upgrade the standby first.
+
+### 5. Short codes in the venue, long codes later
+
+The venue keeps a trader's short code: a number unique within its member, as RTS 24 allows, the member keeping the
+mapping. The long codes (national IDs, the decision maker, the algorithm) are reference data for reporting, to come
+with the RTS 22 fields 57 to 60 (phase 5h), never in the engine or its journal.
+
+### 6. One FIX session per trader, for now
+
+A session acts for one trader, configured under its member; the member's own sessions act for trader `0`. A trader
+on a shared session (FIX party tags per order) and a kill switch per session are left for later: with one session
+per trader, the trader's kill switch is the session's. Two sessions for one trader stop the venue from starting.
+
+### 7. A replace is checked against the trader of the order
+
+Trader `0` may replace any of its member's orders (MB-007). The replace is checked against the member's limits, then
+against the limits, open orders, position and suspension of the trader whose order it is (RK-010), as that trader's
+own replace would be: the replace keeps the order's trader, so it changes that trader's open orders and future
+position, and a trader's limits and kill switch would mean little if its member's own session could raise its orders
+past them. A suspended trader's orders cannot be replaced, only cancelled. The operator, member `0`, stays exempt
+from every check (RK-002). Rejected: checking such a replace as trader `0`, against the member's limits only, which
+let trader `0` take a trader's order past that trader's limits or keep a suspended trader's order working.
+
+## Consequences
+
+- ➕ Limits, positions and kill switches per trader replay exactly and are in every snapshot.
+- ➕ Old journals and snapshots read unchanged, as trader `0`; journals are not rewritten, seals and replication hold.
+- ➕ One mechanism for REST (users, tokens, `X-Trader-Id`) and FIX (a session per trader).
+- ➖ No downgrade once version 10 records are written.
+- ➖ No per-trader credit or throttles, no per-session kill switch, no trader per order on a shared FIX session.

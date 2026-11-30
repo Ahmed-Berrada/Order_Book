@@ -16,7 +16,7 @@ public enum CancelReason {
     DAY_EXPIRED,
     /** The remainder of an order that met the volatility band (VI-003). */
     VOLATILITY_INTERRUPTION,
-    /** The member was suspended and its open orders cancelled (RK-004). */
+    /** The member, or one of its traders, was suspended and its open orders cancelled (RK-004, RK-012). */
     KILL_SWITCH,
     /** The member, or the operator, cancelled all its open orders (RK-006). */
     MASS_CANCEL

@@ -25,12 +25,14 @@ command journal that does not match the event journal, `2` for bad usage.
 | `command_sequence`, `event_sequence` | Positions in the command and event journals: gap-free, so a missing record is detectable |
 | `member_id` | The member whose command produced the record; for a trade, the taker's member; for a member event, that member |
 | `order_id` | The venue's order identifier, unique per instrument |
-| `record` | `NEW_ORDER`, `NEW_ORDER_REJECTED`, `ORDER_RESTED`, `ORDER_REPLACED`, `REPLACE_REJECTED`, `ORDER_CANCELLED` (with the reason), `CANCEL_REJECTED`, `STOP_PARKED`, `STOP_TRIGGERED`, `ICEBERG_REPLENISHED`, `TRADE`, and venue events: `PHASE_CHANGED`, `PHASE_CHANGE_REJECTED`, `AUCTION_PRICE`, `VOLATILITY_INTERRUPTION`, `MEMBER_LIMITS_CHANGED`, `MEMBER_SUSPENDED`, `MEMBER_RESUMED`, `MEMBER_COMMAND_REJECTED`, `MASS_CANCELLED` (with the number of orders cancelled as the quantity; the cancels follow as `ORDER_CANCELLED` with reason `MASS_CANCEL`) |
+| `record` | `NEW_ORDER`, `NEW_ORDER_REJECTED`, `ORDER_RESTED`, `ORDER_REPLACED`, `REPLACE_REJECTED`, `ORDER_CANCELLED` (with the reason), `CANCEL_REJECTED`, `STOP_PARKED`, `STOP_TRIGGERED`, `ICEBERG_REPLENISHED`, `TRADE`, and venue events: `PHASE_CHANGED`, `PHASE_CHANGE_REJECTED`, `AUCTION_PRICE`, `VOLATILITY_INTERRUPTION`, `MEMBER_LIMITS_CHANGED`, `MEMBER_SUSPENDED`, `MEMBER_RESUMED`, `MEMBER_COMMAND_REJECTED`, `TRADER_LIMITS_CHANGED`, `TRADER_SUSPENDED`, `TRADER_RESUMED`, `TRADER_COMMAND_REJECTED`, `MASS_CANCELLED` (with the number of orders cancelled as the quantity; the cancels follow as `ORDER_CANCELLED` with reason `MASS_CANCEL`) |
 | `side` | `BUY` or `SELL`; for a trade, the aggressor's side; `BOTH` for a mass cancel of both sides |
 | `order_type`, `time_in_force` | `LIMIT`, `MARKET`, `STOP`, `STOP_LIMIT`; `GTC`, `IOC`, `FOK`, `DAY` (on `NEW_ORDER`) |
 | `price_ticks`, `quantity` | Price in ticks of the instrument and quantity in lots, as journaled; the tick size is in the instrument's configuration |
 | `counterparty_order_id`, `counterparty_member_id` | On a `TRADE`, the resting order and its member |
 | `detail` | The reason of a rejection or cancellation, whether a replace kept its priority, the stop price of a stop order |
+| `trader_id` | The trader of `member_id` whose command produced the record (MB-005), `0` for the member itself; for a trade, the taker's trader; for a trader event, that trader. Records of a journal older than format 10 read `0` |
+| `counterparty_trader_id` | On a `TRADE`, the trader of the resting order (MB-006) |
 
 ## What it covers, and what it cannot
 
@@ -43,7 +45,8 @@ command journal that does not match the event journal, `2` for bad usage.
 | Order type, validity period, restrictions (post-only, iceberg display size) | Partly | Type and time in force are exported; post-only and display size are in the journal but not yet columns |
 | Order events: new, modification, cancellation, rejection, trade | Yes | With reasons |
 | Member (the participant) | Partly | The venue's member number; the member's LEI is reference data the venue does not hold |
-| Client, trader, algorithm and decision-maker identification, direct electronic access flag, trading capacity | **No** | The venue does not know them: FIX tags such as `PartyID` are not accepted yet. A venue needs them from its members |
+| Trader (the person or desk that entered the order) | Partly | `trader_id`, the trader's short code within its member, set by the session or user it acts through (AC-016); the long code behind it (a national ID) is reference data the member holds, to come with the RTS 22 decision fields (phase 5h) |
+| Client, algorithm and decision-maker identification, direct electronic access flag, trading capacity | **No** | The venue does not know them: FIX tags such as `PartyID` are not accepted yet. A venue needs them from its members |
 | Trading phase and venue events | Yes | Extra, useful for reconstruction |
 
 ## Retention

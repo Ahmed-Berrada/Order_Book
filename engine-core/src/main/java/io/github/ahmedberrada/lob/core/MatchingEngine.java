@@ -31,8 +31,14 @@ public final class MatchingEngine {
     private final TreeMap<Long, MemberRecord> members = new TreeMap<>();
     /** What members have parked as stop orders, for their open-order and position limits (RK-002). */
     private final java.util.Map<Long, Exposure> parkedExposures = new java.util.HashMap<>();
+    /** What the engine keeps per trader of a member, other than trader 0 (MB-008), created on first use. */
+    private final TreeMap<TraderKey, TraderRecord> traders = new TreeMap<>();
+    /** What traders other than 0 have parked as stop orders, for their own limits (RK-010). */
+    private final java.util.Map<TraderKey, Exposure> parkedTraderExposures = new java.util.HashMap<>();
     /** The member the command being processed is for (MB-001). */
     private long currentMember;
+    /** The trader of that member the command is for, 0 for the member itself (MB-005). */
+    private long currentTrader;
     /** The price continuous trades are compared with for volatility, 0 before the first trade (VI-001). */
     private long referencePrice;
     /** Whether the last {@link #match} stopped at the volatility band (VI-002), and where. */
@@ -46,6 +52,17 @@ public final class MatchingEngine {
 
     /** A member's limits, suspension and net position. */
     private static final class MemberRecord {
+        MemberLimits limits = MemberLimits.NONE;
+        boolean suspended;
+        long netPosition;
+
+        boolean isDefault() {
+            return limits.equals(MemberLimits.NONE) && !suspended && netPosition == 0;
+        }
+    }
+
+    /** A trader's limits, suspension and net position (MB-008). */
+    private static final class TraderRecord {
         MemberLimits limits = MemberLimits.NONE;
         boolean suspended;
         long netPosition;
@@ -84,11 +101,13 @@ public final class MatchingEngine {
             }
             if (order.remainingQuantity() <= 0 || order.remainingQuantity() > snapshot.instrument().maxOrderQuantity()
                     || order.priceTicks() <= 0 || order.priceTicks() > snapshot.instrument().maxPriceTicks()
-                    || !hasValidPeak(order, call) || order.selfTrade().group() < 0 || order.memberId() < 0) {
+                    || !hasValidPeak(order, call) || order.selfTrade().group() < 0
+                    || !isValidParty(order.memberId(), order.traderId())) {
                 throw new IllegalArgumentException("invalid resting order: " + order);
             }
             Order restored = new Order(order.orderId(), order.side(), order.priceTicks(), order.remainingQuantity(),
-                    order.postOnly(), order.displayQuantity(), order.selfTrade(), order.day(), order.memberId());
+                    order.postOnly(), order.displayQuantity(), order.selfTrade(), order.day(), order.memberId(),
+                    order.traderId());
             restored.displayed = order.displayedQuantity();
             engine.book.rest(restored);
         }
@@ -118,20 +137,39 @@ public final class MatchingEngine {
             record.suspended = state.suspended();
             record.netPosition = state.netPosition();
         }
+        TraderKey previousTrader = null;
+        for (TraderState state : snapshot.traders()) {
+            TraderKey key = new TraderKey(state.memberId(), state.traderId());
+            if (state.memberId() <= 0 || state.traderId() <= 0 || !state.limits().isValid()
+                    || (previousTrader != null && key.compareTo(previousTrader) <= 0)) {
+                throw new IllegalArgumentException("invalid trader state: " + state);
+            }
+            previousTrader = key;
+            TraderRecord record = new TraderRecord();
+            record.limits = state.limits();
+            record.suspended = state.suspended();
+            record.netPosition = state.netPosition();
+            engine.traders.put(key, record);
+        }
         for (ParkedStop stop : snapshot.parkedStops()) {
             boolean valid = stop.orderId() >= 1 && stop.orderId() < snapshot.nextOrderId()
                     && book.restingQuantity(stop.orderId()) == 0 && !engine.parkedStops.containsKey(stop.orderId())
                     && stop.quantity() > 0 && stop.quantity() <= instrument.maxOrderQuantity()
                     && stop.stopPriceTicks() > 0 && stop.stopPriceTicks() <= instrument.maxPriceTicks()
                     && stop.limitPriceTicks() >= 0 && stop.limitPriceTicks() <= instrument.maxPriceTicks()
-                    && stop.selfTrade().group() >= 0 && stop.memberId() >= 0;
+                    && stop.selfTrade().group() >= 0 && isValidParty(stop.memberId(), stop.traderId());
             if (!valid) {
                 throw new IllegalArgumentException("invalid parked stop: " + stop);
             }
             engine.parkedStops.put(stop.orderId(), stop);
-            engine.parkedExposure(stop.memberId()).add(stop.side(), stop.quantity(), stop.exposurePriceTicks());
+            engine.park(stop);
         }
         return engine;
+    }
+
+    /** A member, and a trader of it: neither negative, and only trader 0 for member 0 (MB-005). */
+    private static boolean isValidParty(long memberId, long traderId) {
+        return memberId >= 0 && traderId >= 0 && (memberId != 0 || traderId == 0);
     }
 
     /** A fully visible order shows everything; an iceberg a peak between 1 and its display size. */
@@ -150,7 +188,18 @@ public final class MatchingEngine {
     /** Captures the complete engine state (ADR-0003). */
     public EngineSnapshot snapshot() {
         return new EngineSnapshot(instrument, nextOrderId, nextSequence, book.restingOrders(), lastTradePrice,
-                List.copyOf(parkedStops.values()), phase, referencePrice, memberStates());
+                List.copyOf(parkedStops.values()), phase, referencePrice, memberStates(), traderStates());
+    }
+
+    private List<TraderState> traderStates() {
+        List<TraderState> states = new ArrayList<>();
+        traders.forEach((key, record) -> {
+            if (!record.isDefault()) {
+                states.add(new TraderState(key.memberId(), key.traderId(), record.limits, record.suspended,
+                        record.netPosition));
+            }
+        });
+        return states;
     }
 
     private List<MemberState> memberStates() {
@@ -198,12 +247,38 @@ public final class MatchingEngine {
         return record == null ? 0 : record.netPosition;
     }
 
+    /** A trader's net position in lots: bought minus sold (RK-011); 0 for trader 0, which is the member. */
+    public long traderNetPosition(long memberId, long traderId) {
+        TraderRecord record = traders.get(new TraderKey(memberId, traderId));
+        return record == null ? 0 : record.netPosition;
+    }
+
+    /** What the engine keeps about a trader (MB-008): its limits, suspension and net position. */
+    public TraderState traderState(long memberId, long traderId) {
+        TraderRecord record = traders.get(new TraderKey(memberId, traderId));
+        return record == null ? new TraderState(memberId, traderId, MemberLimits.NONE, false, 0)
+                : new TraderState(memberId, traderId, record.limits, record.suspended, record.netPosition);
+    }
+
+    private TraderRecord trader(long memberId, long traderId) {
+        return traders.computeIfAbsent(new TraderKey(memberId, traderId), key -> new TraderRecord());
+    }
+
     private MemberRecord member(long memberId) {
         return members.computeIfAbsent(memberId, id -> new MemberRecord());
     }
 
     private Exposure parkedExposure(long memberId) {
         return parkedExposures.computeIfAbsent(memberId, id -> new Exposure());
+    }
+
+    /** Counts a parked stop in its member's exposure and, for a trader other than 0, in its trader's. */
+    private void park(ParkedStop stop) {
+        parkedExposure(stop.memberId()).add(stop.side(), stop.quantity(), stop.exposurePriceTicks());
+        if (stop.traderId() != 0) {
+            parkedTraderExposures.computeIfAbsent(new TraderKey(stop.memberId(), stop.traderId()), k -> new Exposure())
+                    .add(stop.side(), stop.quantity(), stop.exposurePriceTicks());
+        }
     }
 
     /** The current trading phase (TP-001). */
@@ -226,16 +301,30 @@ public final class MatchingEngine {
     }
 
     /**
-     * Applies one command on behalf of a member (MB-001).
+     * Applies one command on behalf of a member itself, its trader 0 (MB-001).
      *
      * @throws IllegalArgumentException if the member ID is negative
      */
     public List<Event> process(Command command, long memberId) {
+        return process(command, memberId, 0);
+    }
+
+    /**
+     * Applies one command on behalf of a trader of a member (MB-005). Trader 0 is the member itself.
+     *
+     * @throws IllegalArgumentException if the member or trader ID is negative, or a trader other than 0 is named
+     *                                  for member 0
+     */
+    public List<Event> process(Command command, long memberId, long traderId) {
         Objects.requireNonNull(command, "command");
         if (memberId < 0) {
             throw new IllegalArgumentException("member ID must not be negative: " + memberId);
         }
+        if (traderId < 0 || (memberId == 0 && traderId != 0)) {
+            throw new IllegalArgumentException("invalid trader " + traderId + " of member " + memberId);
+        }
         currentMember = memberId;
+        currentTrader = traderId;
         List<Event> events = new ArrayList<>();
         commandLowTrade = Long.MAX_VALUE;
         commandHighTrade = Long.MIN_VALUE;
@@ -250,6 +339,9 @@ public final class MatchingEngine {
             case SuspendMember suspend -> onSuspend(suspend, events);
             case ResumeMember resume -> onResume(resume, events);
             case MassCancel massCancel -> onMassCancel(massCancel, events);
+            case SetTraderLimits set -> onSetTraderLimits(set, events);
+            case SuspendTrader suspend -> onSuspendTrader(suspend, events);
+            case ResumeTrader resume -> onResumeTrader(resume, events);
         }
         if (phase == TradingPhase.CONTINUOUS && !interruptionPending) {
             releaseTriggeredStops(events);                       // TP-007
@@ -287,7 +379,8 @@ public final class MatchingEngine {
             reason = RejectReason.INVALID_SELF_TRADE_GROUP;
         }
         if (reason == null) {
-            reason = riskCheck(order.side(), order.priceTicks(), order.priceTicks(), order.quantity(), 0, false);
+            reason = riskCheck(currentTrader, order.side(), order.priceTicks(), order.priceTicks(),
+                    order.quantity(), 0, false);
         }
         if (reason != null) {
             events.add(new OrderRejected(nextSequence++, orderId, reason));
@@ -297,7 +390,7 @@ public final class MatchingEngine {
         if (phase == TradingPhase.CALL) {
             long display = order.displayQuantity() == order.quantity() ? 0 : order.displayQuantity();
             enterCall(new Order(orderId, order.side(), order.priceTicks(), order.quantity(), false, display,
-                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember), events);
+                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember, currentTrader), events);
             return;
         }
 
@@ -307,8 +400,8 @@ public final class MatchingEngine {
             events.add(new OrderCancelled(nextSequence++, orderId, order.quantity(), CancelReason.FILL_OR_KILL));
             return;
         }
-        long remaining = match(orderId, currentMember, order.side(), order.priceTicks(), order.quantity(),
-                order.selfTrade(), events);
+        long remaining = match(orderId, currentMember, currentTrader, order.side(), order.priceTicks(),
+                order.quantity(), order.selfTrade(), events);
         if (selfTradeStopped) {
             cancelForSelfTrade(orderId, remaining, events);
             return;
@@ -320,7 +413,7 @@ public final class MatchingEngine {
             // a display quantity equal to the quantity means fully visible (IC-001)
             long display = order.displayQuantity() == order.quantity() ? 0 : order.displayQuantity();
             Order rested = new Order(orderId, order.side(), order.priceTicks(), remaining, order.postOnly(), display,
-                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember);
+                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember, currentTrader);
             if (breached) {
                 enterCall(rested, events);                                       // VI-003
             } else {
@@ -348,7 +441,7 @@ public final class MatchingEngine {
             reason = RejectReason.NO_LIQUIDITY;
         }
         if (reason == null) {
-            reason = riskCheck(order.side(), 0, 0, order.quantity(), 0, false);
+            reason = riskCheck(currentTrader, order.side(), 0, 0, order.quantity(), 0, false);
         }
         if (reason != null) {
             events.add(new OrderRejected(nextSequence++, orderId, reason));
@@ -364,8 +457,8 @@ public final class MatchingEngine {
             events.add(new OrderCancelled(nextSequence++, orderId, order.quantity(), CancelReason.FILL_OR_KILL));
             return;
         }
-        long remaining = match(orderId, currentMember, order.side(), limit, order.quantity(), order.selfTrade(),
-                events);
+        long remaining = match(orderId, currentMember, currentTrader, order.side(), limit, order.quantity(),
+                order.selfTrade(), events);
         if (selfTradeStopped) {
             cancelForSelfTrade(orderId, remaining, events);
         } else if (breached) {
@@ -380,7 +473,9 @@ public final class MatchingEngine {
         Order resting = book.find(cancel.orderId());
         ParkedStop parked = resting == null ? parkedStops.get(cancel.orderId()) : null;
         long owner = resting != null ? resting.memberId : parked != null ? parked.memberId() : -1;
-        if (currentMember != 0 && owner != currentMember) {                  // MB-003: absent or someone else's
+        long ownerTrader = resting != null ? resting.traderId : parked != null ? parked.traderId() : -1;
+        if (currentMember != 0 && (owner != currentMember                     // MB-003: absent or someone else's
+                || (currentTrader != 0 && ownerTrader != currentTrader))) {  // MB-007: another trader's
             events.add(new CancelRejected(nextSequence++, cancel.orderId(), RejectReason.UNKNOWN_ORDER));
             return;
         }
@@ -399,8 +494,9 @@ public final class MatchingEngine {
     private void onReplace(ReplaceOrder replace, List<Event> events) {
         Order order = book.find(replace.orderId());
         RejectReason reason = phase == TradingPhase.CLOSED ? RejectReason.NOT_ALLOWED_IN_PHASE
-                : order == null || (currentMember != 0 && order.memberId != currentMember)
-                ? RejectReason.UNKNOWN_ORDER : validateQuantity(replace.quantity());       // MB-003
+                : order == null || (currentMember != 0 && (order.memberId != currentMember
+                        || (currentTrader != 0 && order.traderId != currentTrader)))
+                ? RejectReason.UNKNOWN_ORDER : validateQuantity(replace.quantity());       // MB-003, MB-007
         if (reason == null) {
             reason = validatePrice(replace.priceTicks());
         }
@@ -408,8 +504,8 @@ public final class MatchingEngine {
             reason = RejectReason.POST_ONLY_WOULD_TRADE;
         }
         if (reason == null) {
-            reason = riskCheck(order.side, replace.priceTicks(), replace.priceTicks(), replace.quantity(),
-                    order.remainingQuantity, true);
+            reason = riskCheck(order.traderId, order.side, replace.priceTicks(), replace.priceTicks(),   // RK-010
+                    replace.quantity(), order.remainingQuantity, true);
         }
         if (reason != null) {
             events.add(new ReplaceRejected(nextSequence++, replace.orderId(), reason));
@@ -427,16 +523,16 @@ public final class MatchingEngine {
         book.remove(order.orderId);
         if (phase == TradingPhase.CALL) {                       // TP-006
             enterCall(new Order(order.orderId, order.side, replace.priceTicks(), replace.quantity(), order.postOnly,
-                    order.displayQuantity, order.selfTrade, order.day, order.memberId), events);
+                    order.displayQuantity, order.selfTrade, order.day, order.memberId, order.traderId), events);
             return;
         }
-        long remaining = match(order.orderId, order.memberId, order.side, replace.priceTicks(), replace.quantity(), order.selfTrade,
-                events);
+        long remaining = match(order.orderId, order.memberId, order.traderId, order.side, replace.priceTicks(),
+                replace.quantity(), order.selfTrade, events);
         if (selfTradeStopped) {
             cancelForSelfTrade(order.orderId, remaining, events);
         } else if (remaining > 0) {
             Order rested = new Order(order.orderId, order.side, replace.priceTicks(), remaining, order.postOnly,
-                    order.displayQuantity, order.selfTrade, order.day, order.memberId);
+                    order.displayQuantity, order.selfTrade, order.day, order.memberId, order.traderId);
             if (breached) {
                 enterCall(rested, events);                                       // VI-003
             } else {
@@ -466,13 +562,13 @@ public final class MatchingEngine {
         }
         ParkedStop parked = new ParkedStop(
                 orderId, stop.side(), stop.stopPriceTicks(), stop.limitPriceTicks(), stop.quantity(),
-                stop.selfTrade(), currentMember);
+                stop.selfTrade(), currentMember, currentTrader);
         if (reason == null && lastTradePrice != 0 && parked.isTriggeredBy(lastTradePrice)) {
             reason = RejectReason.STOP_PRICE_ALREADY_REACHED;
         }
         if (reason == null) {
             boolean isLimit = stop.limitPriceTicks() != 0;
-            reason = riskCheck(stop.side(), isLimit ? stop.limitPriceTicks() : stop.stopPriceTicks(),
+            reason = riskCheck(currentTrader, stop.side(), isLimit ? stop.limitPriceTicks() : stop.stopPriceTicks(),
                     isLimit ? stop.limitPriceTicks() : 0, stop.quantity(), 0, false);
         }
         if (reason != null) {
@@ -481,7 +577,7 @@ public final class MatchingEngine {
         }
         events.add(new OrderAccepted(nextSequence++, orderId));
         parkedStops.put(orderId, parked);
-        parkedExposure(currentMember).add(parked.side(), parked.quantity(), parked.exposurePriceTicks());
+        park(parked);
         events.add(new OrderParked(nextSequence++, orderId, stop.side(), stop.stopPriceTicks(), stop.quantity()));
     }
 
@@ -567,8 +663,9 @@ public final class MatchingEngine {
             Order taker = buy.orderId > sell.orderId ? buy : sell;       // the later order, AU-002
             Order maker = taker == buy ? sell : buy;
             events.add(new TradeExecuted(nextSequence++, taker.orderId, maker.orderId, taker.side, price, fill,
-                    taker.remainingQuantity, maker.remainingQuantity, taker.memberId, maker.memberId));
-            traded(taker.memberId, taker.side, maker.memberId, fill);
+                    taker.remainingQuantity, maker.remainingQuantity, taker.memberId, maker.memberId,
+                    taker.traderId, maker.traderId));
+            traded(taker.memberId, taker.traderId, taker.side, maker.memberId, maker.traderId, fill);
         }
         lastTradePrice = price;
         referencePrice = price;                                                  // VI-001
@@ -587,13 +684,13 @@ public final class MatchingEngine {
             events.add(new StopTriggered(nextSequence++, next.orderId()));
             boolean isLimit = next.limitPriceTicks() != 0;
             long limit = isLimit ? next.limitPriceTicks() : marketLimit(next.side());
-            long remaining = match(next.orderId(), next.memberId(), next.side(), limit, next.quantity(),
-                    next.selfTrade(), events);
+            long remaining = match(next.orderId(), next.memberId(), next.traderId(), next.side(), limit,
+                    next.quantity(), next.selfTrade(), events);
             if (selfTradeStopped) {
                 cancelForSelfTrade(next.orderId(), remaining, events);
             } else if (remaining > 0 && isLimit) {
                 Order rested = new Order(next.orderId(), next.side(), limit, remaining, false, 0, next.selfTrade(),
-                        false, next.memberId());
+                        false, next.memberId(), next.traderId());
                 if (breached) {
                     enterCall(rested, events);                                   // VI-003
                 } else {
@@ -618,32 +715,70 @@ public final class MatchingEngine {
         return null;
     }
 
-    /** Each side's net position changes by the quantity (RK-003). */
-    private void traded(long takerMember, Side takerSide, long makerMember, long quantity) {
+    /** Each side's net position changes by the quantity (RK-003), and so does each trader's other than 0 (RK-011). */
+    private void traded(long takerMember, long takerTrader, Side takerSide, long makerMember, long makerTrader,
+            long quantity) {
         long signed = takerSide == Side.BUY ? quantity : -quantity;
         member(takerMember).netPosition += signed;
         member(makerMember).netPosition -= signed;
+        if (takerTrader != 0) {
+            trader(takerMember, takerTrader).netPosition += signed;
+        }
+        if (makerTrader != 0) {
+            trader(makerMember, makerTrader).netPosition -= signed;
+        }
     }
 
     private ParkedStop removeParked(long orderId) {
         ParkedStop stop = parkedStops.remove(orderId);
         if (stop != null) {
             parkedExposure(stop.memberId()).remove(stop.side(), stop.quantity(), stop.exposurePriceTicks());
+            if (stop.traderId() != 0) {
+                parkedTraderExposures.get(new TraderKey(stop.memberId(), stop.traderId()))
+                        .remove(stop.side(), stop.quantity(), stop.exposurePriceTicks());
+            }
         }
         return stop;
     }
 
-    /** The pre-trade checks of RK-002; {@code null} if the order passes. */
-    private RejectReason riskCheck(Side side, long notionalPrice, long collarPrice, long quantity,
+    /**
+     * The pre-trade checks of RK-002 for the member, then, for a trader other than 0, those of RK-010 for the
+     * trader; {@code null} if the order passes. The trader is the one the order belongs to: the sender's for a new
+     * order, the order's own for a replace, even one by trader 0 (RK-010).
+     */
+    private RejectReason riskCheck(long traderId, Side side, long notionalPrice, long collarPrice, long quantity,
             long replacedQuantity, boolean replacing) {
-        MemberRecord record = currentMember == 0 ? null : members.get(currentMember);
-        if (record == null) {
+        if (currentMember == 0) {
             return null;
         }
-        if (record.suspended) {
-            return RejectReason.MEMBER_SUSPENDED;
+        MemberRecord record = members.get(currentMember);
+        if (record != null) {
+            if (record.suspended) {
+                return RejectReason.MEMBER_SUSPENDED;
+            }
+            RejectReason reason = checkLimits(record.limits, book.exposureOf(currentMember),
+                    parkedExposures.get(currentMember), record.netPosition, side, notionalPrice, collarPrice, quantity,
+                    replacedQuantity, replacing);
+            if (reason != null) {
+                return reason;
+            }
         }
-        MemberLimits limits = record.limits;
+        TraderKey key = new TraderKey(currentMember, traderId);
+        TraderRecord trader = traderId == 0 ? null : traders.get(key);
+        if (trader == null) {
+            return null;
+        }
+        if (trader.suspended) {
+            return RejectReason.TRADER_SUSPENDED;                                  // RK-010, RK-012
+        }
+        return checkLimits(trader.limits, book.exposureOf(currentMember, traderId),
+                parkedTraderExposures.get(key), trader.netPosition, side,
+                notionalPrice, collarPrice, quantity, replacedQuantity, replacing);
+    }
+
+    /** The limit checks of RK-002, in its order, against one set of limits, open orders and position. */
+    private RejectReason checkLimits(MemberLimits limits, Exposure resting, Exposure parked, long netPosition,
+            Side side, long notionalPrice, long collarPrice, long quantity, long replacedQuantity, boolean replacing) {
         if (limits.maxOrderQuantity() > 0 && quantity > limits.maxOrderQuantity()) {
             return RejectReason.RISK_ORDER_QUANTITY;
         }
@@ -655,8 +790,6 @@ public final class MatchingEngine {
                 && exceedsBps(Math.abs(collarPrice - lastTradePrice), lastTradePrice, limits.priceCollarBps())) {
             return RejectReason.RISK_PRICE_COLLAR;
         }
-        Exposure resting = book.exposureOf(currentMember);
-        Exposure parked = parkedExposures.get(currentMember);
         long openOrders = (resting == null ? 0 : resting.orders) + (parked == null ? 0 : parked.orders);
         if (!replacing && limits.maxOpenOrders() > 0 && openOrders >= limits.maxOpenOrders()) {
             return RejectReason.RISK_OPEN_ORDERS;
@@ -665,7 +798,7 @@ public final class MatchingEngine {
             boolean buy = side == Side.BUY;
             long open = (resting == null ? 0 : buy ? resting.buyQuantity : resting.sellQuantity)
                     + (parked == null ? 0 : buy ? parked.buyQuantity : parked.sellQuantity) - replacedQuantity;
-            long worst = (buy ? record.netPosition : -record.netPosition) + open + quantity;
+            long worst = (buy ? netPosition : -netPosition) + open + quantity;
             if (worst > limits.maxNetPosition()) {
                 return RejectReason.RISK_POSITION;
             }
@@ -701,15 +834,54 @@ public final class MatchingEngine {
         cancelAll(resting, stops, CancelReason.KILL_SWITCH, events);
     }
 
+    private void onSetTraderLimits(SetTraderLimits set, List<Event> events) {
+        if (set.memberId() <= 0 || set.traderId() <= 0 || !set.limits().isValid()) {
+            events.add(new TraderCommandRejected(nextSequence++, set.memberId(), set.traderId(),
+                    RejectReason.INVALID_TRADER_LIMITS));
+            return;
+        }
+        trader(set.memberId(), set.traderId()).limits = set.limits();
+        events.add(new TraderLimitsChanged(nextSequence++, set.memberId(), set.traderId(), set.limits()));
+    }
+
+    private void onSuspendTrader(SuspendTrader suspend, List<Event> events) {
+        long member = suspend.memberId();
+        long trader = suspend.traderId();
+        TraderRecord record = traders.get(new TraderKey(member, trader));
+        if (member <= 0 || trader <= 0 || (record != null && record.suspended)) {
+            events.add(new TraderCommandRejected(nextSequence++, member, trader, RejectReason.INVALID_TRADER));
+            return;
+        }
+        trader(member, trader).suspended = true;
+        List<Order> resting = book.ordersOf(member, trader);
+        List<ParkedStop> stops = parkedStops.values().stream()
+                .filter(s -> s.memberId() == member && s.traderId() == trader).toList();
+        events.add(new TraderSuspended(nextSequence++, member, trader, resting.size() + stops.size()));
+        cancelAll(resting, stops, CancelReason.KILL_SWITCH, events);
+    }
+
+    private void onResumeTrader(ResumeTrader resume, List<Event> events) {
+        TraderRecord record = traders.get(new TraderKey(resume.memberId(), resume.traderId()));
+        if (record == null || !record.suspended) {
+            events.add(new TraderCommandRejected(nextSequence++, resume.memberId(), resume.traderId(),
+                    RejectReason.INVALID_TRADER));
+            return;
+        }
+        record.suspended = false;
+        events.add(new TraderResumed(nextSequence++, resume.memberId(), resume.traderId()));
+    }
+
     private void onMassCancel(MassCancel massCancel, List<Event> events) {
         long member = currentMember;
+        long trader = currentTrader;
         Side side = massCancel.side();
         List<Order> resting = (member == 0 ? book.allOrders() : book.ordersOf(member)).stream()
-                .filter(o -> side == null || o.side == side).toList();
+                .filter(o -> (side == null || o.side == side) && (trader == 0 || o.traderId == trader)).toList();
         List<ParkedStop> stops = parkedStops.values().stream()
-                .filter(s -> (member == 0 || s.memberId() == member) && (side == null || s.side() == side))
+                .filter(s -> (member == 0 || s.memberId() == member) && (side == null || s.side() == side)
+                        && (trader == 0 || s.traderId() == trader))   // RK-013
                 .toList();                                         // by order ID: the map's order
-        events.add(new MassCancelled(nextSequence++, member, side, resting.size() + stops.size()));
+        events.add(new MassCancelled(nextSequence++, member, side, resting.size() + stops.size(), trader));
         cancelAll(resting, stops, CancelReason.MASS_CANCEL, events);
     }
 
@@ -779,8 +951,8 @@ public final class MatchingEngine {
      *
      * @return the taker's unfilled quantity
      */
-    private long match(long takerOrderId, long takerMember, Side takerSide, long limitPriceTicks, long quantity,
-            SelfTradeInstruction selfTrade, List<Event> events) {
+    private long match(long takerOrderId, long takerMember, long takerTrader, Side takerSide, long limitPriceTicks,
+            long quantity, SelfTradeInstruction selfTrade, List<Event> events) {
         Side makerSide = takerSide.opposite();
         long remaining = quantity;
         selfTradeStopped = false;
@@ -820,8 +992,9 @@ public final class MatchingEngine {
             commandHighTrade = Math.max(commandHighTrade, lastTradePrice);
             events.add(new TradeExecuted(
                     nextSequence++, takerOrderId, maker.orderId, takerSide,
-                    level.priceTicks(), fill, remaining, maker.remainingQuantity, takerMember, maker.memberId));
-            traded(takerMember, takerSide, maker.memberId, fill);
+                    level.priceTicks(), fill, remaining, maker.remainingQuantity, takerMember, maker.memberId,
+                    takerTrader, maker.traderId));
+            traded(takerMember, takerTrader, takerSide, maker.memberId, maker.traderId, fill);
             if (replenished) {
                 events.add(new OrderReplenished(
                         nextSequence++, maker.orderId, maker.side, maker.priceTicks, maker.displayed));

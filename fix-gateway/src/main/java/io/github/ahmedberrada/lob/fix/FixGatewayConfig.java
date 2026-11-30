@@ -21,13 +21,24 @@ import java.util.Set;
  * @param storeDirectory  where sequence numbers and sent messages are persisted
  * @param memberIds       the member ID of sessions that have a configured one; any other member session
  *                        takes {@link #selfTradeGroup(String)}. The member ID is also the session's self-trade
- *                        group (MB-002)
+ *                        group (MB-002), shared by every session of the member
  * @param selfTradeMode   what the venue does when a member's order meets its own resting order (SP-002 to
- *                        SP-004); every member session is its own self-trade prevention group
+ *                        SP-004); every member is its own self-trade prevention group
+ * @param traderIds       the trader of sessions that act for a trader of their configured member (MB-005); any
+ *                        other session is trader 0, the member itself. One session per trader
  */
 public record FixGatewayConfig(
         String bindAddress, int port, String senderCompId, List<String> memberCompIds, List<String> dropCopyCompIds,
-        Path storeDirectory, SelfTradeMode selfTradeMode, Map<String, Long> memberIds) {
+        Path storeDirectory, SelfTradeMode selfTradeMode, Map<String, Long> memberIds, Map<String, Long> traderIds) {
+
+    /** Every session acts for its member itself, trader 0. */
+    public FixGatewayConfig(
+            String bindAddress, int port, String senderCompId, List<String> memberCompIds,
+            List<String> dropCopyCompIds, Path storeDirectory, SelfTradeMode selfTradeMode,
+            Map<String, Long> memberIds) {
+        this(bindAddress, port, senderCompId, memberCompIds, dropCopyCompIds, storeDirectory, selfTradeMode,
+                memberIds, Map.of());
+    }
 
     /** Members take the member ID derived from their CompID. */
     public FixGatewayConfig(
@@ -65,9 +76,15 @@ public record FixGatewayConfig(
         return configured != null ? configured : selfTradeGroup(compId);
     }
 
+    /** The trader of its member a session acts for (MB-005): its configured trader, or 0, the member itself. */
+    public long traderId(String compId) {
+        return traderIds.getOrDefault(compId, 0L);
+    }
+
     public FixGatewayConfig {
         Objects.requireNonNull(bindAddress, "bindAddress");
         memberIds = Map.copyOf(memberIds);
+        traderIds = Map.copyOf(traderIds);
         Objects.requireNonNull(senderCompId, "senderCompId");
         Objects.requireNonNull(storeDirectory, "storeDirectory");
         Objects.requireNonNull(selfTradeMode, "selfTradeMode");
@@ -84,12 +101,29 @@ public record FixGatewayConfig(
         if (all.stream().distinct().count() != all.size()) {
             throw new IllegalArgumentException("duplicate CompID among members and drop copies: " + all);
         }
-        // two members in one group would be prevented from trading with each other: refuse to start instead
-        Set<Long> groups = new HashSet<>();
+        // The sessions of one configured member share its group, so that they never trade with each other. Two
+        // members in one group would be prevented from trading with each other: refuse to start instead. A session
+        // with no configured member is a member of its own, whose group is derived from its CompID.
+        Set<Long> configuredGroups = new HashSet<>();
+        Set<Long> derivedGroups = new HashSet<>();
+        Set<List<Long>> parties = new HashSet<>();
         for (String member : memberCompIds) {
-            long id = memberIds.getOrDefault(member, selfTradeGroup(member));    // the fields are not set yet
-            if (id <= 0 || !groups.add(id)) {
+            Long configured = memberIds.get(member);                            // the fields are not set yet
+            long id = configured != null ? configured : selfTradeGroup(member);
+            boolean collides = id <= 0 || derivedGroups.contains(id)
+                    || (configured == null && configuredGroups.contains(id));
+            if (collides) {
                 throw new IllegalArgumentException("self-trade group collision for member " + member);
+            }
+            (configured != null ? configuredGroups : derivedGroups).add(id);
+            Long trader = traderIds.get(member);
+            if (trader != null && (trader <= 0 || configured == null)) {
+                throw new IllegalArgumentException("the FIX session " + member + " names trader " + trader
+                        + ": a trader is positive and belongs to a configured member (MB-005)");
+            }
+            if (!parties.add(List.of(id, trader == null ? 0L : trader))) {
+                throw new IllegalArgumentException("the FIX session " + member + " acts for the same trader of member "
+                        + id + " as another session: one session per trader");
             }
         }
     }

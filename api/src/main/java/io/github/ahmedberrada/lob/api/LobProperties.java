@@ -200,11 +200,13 @@ public record LobProperties(
      * @param rolesClaim  the claim listing the token's roles: {@code READ}, {@code MEMBER}, {@code ADMIN}
      * @param memberClaim the claim giving the member a {@code MEMBER} token acts for (AC-005)
      * @param clockSkew   how far the venue's clock and the provider's may disagree on a token's validity
+     * @param traderClaim the claim giving the trader of its member a {@code MEMBER} token acts for, if any (AC-016)
      */
     public record OidcProperties(String issuerUri, String jwkSetUri, String audience,
             @DefaultValue("lob_roles") @NotBlank String rolesClaim,
             @DefaultValue("lob_member") @NotBlank String memberClaim,
-            @DefaultValue("60s") @NotNull Duration clockSkew) {
+            @DefaultValue("60s") @NotNull Duration clockSkew,
+            @DefaultValue("lob_trader") @NotBlank String traderClaim) {
 
         /** Whether bearer tokens are accepted at all. */
         public boolean enabled() {
@@ -218,10 +220,11 @@ public record LobProperties(
      * @param password a salted hash with its algorithm prefix, e.g. {@code {bcrypt}$2a$10$...} (AC-002)
      * @param roles    {@code READ}, {@code MEMBER} or {@code ADMIN}; a higher role includes the lower ones
      * @param memberId the member a {@code MEMBER} user acts for (AC-005)
+     * @param traderId the trader of that member a {@code MEMBER} user acts for; 0, the member itself (AC-016)
      */
     public record UserProperties(
             @NotBlank String name, @NotBlank String password, @NotEmpty List<Role> roles,
-            @PositiveOrZero long memberId) {
+            @PositiveOrZero long memberId, @PositiveOrZero long traderId) {
     }
 
     /** What a user may do (AC-004). */
@@ -235,11 +238,52 @@ public record LobProperties(
      *                   its CompID
      * @param creditLimit what the member may have at stake across the venue, in its currency (RK-008); {@code 0} or
      *                    left out, no limit
+     * @param traders    its traders (MB-005); the member itself, trader 0, is not listed
      */
     public record MemberProperties(
             @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
             @Valid LimitProperties limits, @Valid MemberThrottleProperties throttle,
-            @DefaultValue List<String> restrictedInstruments, @PositiveOrZero BigDecimal creditLimit) {
+            @DefaultValue List<String> restrictedInstruments, @PositiveOrZero BigDecimal creditLimit,
+            @DefaultValue List<@Valid TraderProperties> traders) {
+    }
+
+    /**
+     * A trader of a member (MB-005): its short code at the venue, the FIX sessions that act for it, and its own
+     * limits per instrument, which narrow its member's (RK-009).
+     *
+     * @param id         the trader ID, positive and unique within its member; 0 is the member itself
+     * @param fixCompIds TargetCompIDs of its FIX sessions
+     */
+    public record TraderProperties(
+            @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
+            @Valid LimitProperties limits) {
+    }
+
+    /**
+     * The traders of each member (MB-005), by member ID; a member without traders is not listed.
+     *
+     * @throws IllegalStateException if a member lists a trader ID twice: the venue does not start (AC-016)
+     */
+    java.util.Map<Long, java.util.Set<Long>> traderIds() {
+        java.util.Map<Long, java.util.Set<Long>> ids = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            java.util.Set<Long> traders = new java.util.HashSet<>();
+            for (TraderProperties trader : member.traders()) {
+                if (!traders.add(trader.id())) {
+                    throw new IllegalStateException("trader " + trader.id() + " is configured twice under member "
+                            + member.id() + " (AC-016)");
+                }
+            }
+            if (!traders.isEmpty()) {
+                ids.put(member.id(), java.util.Set.copyOf(traders));
+            }
+        }
+        return java.util.Map.copyOf(ids);
+    }
+
+    /** Whether a trader is configured under a member; trader 0, the member itself, always is (AC-016). */
+    boolean hasTrader(long memberId, long traderId) {
+        return traderId == 0 || traderIds().getOrDefault(memberId, java.util.Set.of()).contains(traderId);
     }
 
     /** Each member with a credit limit across the venue, and its limit (RK-008). */
@@ -395,7 +439,6 @@ public record LobProperties(
     public record TickBandProperties(@NotNull @Positive BigDecimal fromPrice, @NotNull @Positive BigDecimal step) {
     }
 
-    /** The member ID of each FIX session that a configured member owns. */
     /** The IDs of the venue's configured members: the only members a REST caller can act for (AC-015). */
     java.util.Set<Long> memberIds() {
         java.util.Set<Long> ids = new java.util.HashSet<>();
@@ -405,13 +448,31 @@ public record LobProperties(
         return java.util.Set.copyOf(ids);
     }
 
+    /**
+     * The member ID of each FIX session that a configured member, or one of its traders, owns.
+     *
+     * @throws IllegalArgumentException if a CompID is configured twice, under one member or two (AC-016)
+     */
     java.util.Map<String, Long> fixMemberIds() {
         java.util.Map<String, Long> ids = new java.util.HashMap<>();
         for (MemberProperties member : members) {
-            for (String compId : member.fixCompIds()) {
+            List<String> compIds = new java.util.ArrayList<>(member.fixCompIds());
+            member.traders().forEach(trader -> compIds.addAll(trader.fixCompIds()));
+            for (String compId : compIds) {
                 if (ids.put(compId, member.id()) != null) {
-                    throw new IllegalArgumentException("FIX session " + compId + " belongs to two members");
+                    throw new IllegalArgumentException("FIX session " + compId + " is configured twice in lob.members");
                 }
+            }
+        }
+        return ids;
+    }
+
+    /** The trader ID of each FIX session that a configured trader owns (MB-005); the others act as trader 0. */
+    java.util.Map<String, Long> fixTraderIds() {
+        java.util.Map<String, Long> ids = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            for (TraderProperties trader : member.traders()) {
+                trader.fixCompIds().forEach(compId -> ids.put(compId, trader.id()));
             }
         }
         return ids;

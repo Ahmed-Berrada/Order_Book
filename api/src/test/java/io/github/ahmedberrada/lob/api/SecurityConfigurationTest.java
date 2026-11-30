@@ -89,13 +89,13 @@ class SecurityConfigurationTest {
                 .run(context -> assertThat(context).as("no Basic user: tokens only, provider unreachable")
                         .hasNotFailed());
         LobProperties.OidcProperties noAudience = new LobProperties.OidcProperties("https://idp.example.test",
-                "http://127.0.0.1:1/keys", null, "lob_roles", "lob_member", java.time.Duration.ofSeconds(60));
+                "http://127.0.0.1:1/keys", null, "lob_roles", "lob_member", java.time.Duration.ofSeconds(60), "lob_trader");
         assertThatIllegalStateException().isThrownBy(() -> BearerTokens.decoder(noAudience))
                 .withMessageContaining("lob.security.oidc.audience is not");
-        assertThat(new LobProperties.OidcProperties(" ", null, null, "r", "m", java.time.Duration.ZERO).enabled())
+        assertThat(new LobProperties.OidcProperties(" ", null, null, "r", "m", java.time.Duration.ZERO, "t").enabled())
                 .isFalse();
         var down = BearerTokens.decoder(new LobProperties.OidcProperties("https://idp.example.test",
-                "http://127.0.0.1:1/keys", "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60)));
+                "http://127.0.0.1:1/keys", "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60), "lob_trader"));
         long started = System.nanoTime();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> down.decode("eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ"
                         + ".eyJzdWIiOiJ4In0.c2lnbmF0dXJl"))
@@ -104,11 +104,66 @@ class SecurityConfigurationTest {
         assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(5));
         assertThatIllegalStateException().as("no discovery: the venue never fetches the issuer's configuration")
                 .isThrownBy(() -> BearerTokens.decoder(new LobProperties.OidcProperties("https://idp.example.test",
-                        null, "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60))))
+                        null, "lob-venue", "lob_roles", "lob_member", java.time.Duration.ofSeconds(60), "lob_trader")))
                 .withMessageContaining("jwk-set-uri is not");
         assertThatIllegalStateException().isThrownBy(() -> BearerTokens.decoder(new LobProperties.OidcProperties(
                 "https://idp.example.test", "not a url", "lob-venue", "lob_roles", "lob_member",
-                java.time.Duration.ofSeconds(60)))).withMessageContaining("is not a URL");
+                java.time.Duration.ofSeconds(60), "lob_trader"))).withMessageContaining("is not a URL");
+    }
+
+    @Test
+    @Rulebook("AC-016")
+    void tradersConfiguredTwiceOrUsersForAnotherTraderStopTheVenue() {
+        String hash = ENCODER.encode("x");
+        String[] alpha = {"lob.members[0].id=1", "lob.members[0].name=Alpha", "lob.members[0].fix-comp-ids[0]=ALPHA",
+            "lob.members[0].traders[0].id=7", "lob.members[0].traders[0].name=desk-7",
+            "lob.members[0].traders[0].fix-comp-ids[0]=ALPHA_T7", "lob.members[1].id=2", "lob.members[1].name=Beta"};
+        java.util.function.Function<String[], String[]> venue = more -> properties(java.util.stream.Stream.concat(
+                java.util.Arrays.stream(alpha), java.util.Arrays.stream(more)).toArray(String[]::new));
+        String[] tom = {"lob.security.users[0].name=tom", "lob.security.users[0].password=" + hash,
+            "lob.security.users[0].roles[0]=MEMBER", "lob.security.users[0].member-id=1"};
+        java.util.function.Function<String[], String[]> withTom = more -> venue.apply(java.util.stream.Stream.concat(
+                java.util.Arrays.stream(tom), java.util.Arrays.stream(more)).toArray(String[]::new));
+
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.security.users[0].trader-id=7"}))
+                .run(context -> assertThat(context).hasNotFailed());
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.security.users[0].trader-id=8"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "the member user tom acts for trader 8, which is not a trader of member 1 in lob.members "
+                                + "(AC-016)"));
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.security.users[0].trader-id=7",
+            "lob.security.users[0].member-id=2"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "the member user tom acts for trader 7, which is not a trader of member 2 in lob.members "
+                                + "(AC-016)"));
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.security.users[0].trader-id=7",
+            "lob.security.users[0].roles[1]=ADMIN"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "the user tom names a trader-id but is not a MEMBER user: only a member's user acts for one "
+                                + "of its traders (AC-016)"));
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.security.users[0].trader-id=7",
+            "lob.security.users[0].roles[0]=READ"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "the user tom names a trader-id but is not a MEMBER user: only a member's user acts for one "
+                                + "of its traders (AC-016)"));
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.members[0].traders[1].id=7",
+            "lob.members[0].traders[1].name=again"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "trader 7 is configured twice under member 1 (AC-016)"));
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.members[1].traders[0].id=7",
+            "lob.members[1].traders[0].name=desk-7"}))
+                .run(context -> assertThat(context).as("one trader ID under two members is two traders")
+                        .hasNotFailed());
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.members[1].traders[0].id=3",
+            "lob.members[1].traders[0].name=desk-3", "lob.members[1].traders[0].fix-comp-ids[0]=ALPHA_T7"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "FIX session ALPHA_T7 is configured twice in lob.members"));
+        // a trader's CompID that is its member's too
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.members[0].traders[0].fix-comp-ids[1]=ALPHA"}))
+                .run(context -> assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                        "FIX session ALPHA is configured twice in lob.members"));
+        runner.withPropertyValues(withTom.apply(new String[] {"lob.members[0].traders[0].id=0"}))
+                .run(context -> assertThat(context).as("trader 0 is the member itself").hasFailed());
     }
 
     @Test

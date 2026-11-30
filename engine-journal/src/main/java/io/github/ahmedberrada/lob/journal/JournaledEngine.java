@@ -138,11 +138,11 @@ public final class JournaledEngine implements AutoCloseable {
                 if (entry.sequence() <= snapshotSequence) {
                     continue;
                 }
-                List<Event> produced = engine.process(entry.command(), entry.memberId());
+                List<Event> produced = engine.process(entry.command(), entry.memberId(), entry.traderId());
                 replayed++;
                 if (entry.sequence() > lastEventSequence) {
                     missingBatches.add(new EventBatch(entry.sequence(), entry.timestampMicros(), produced,
-                            entry.memberId()));
+                            entry.memberId(), entry.traderId()));
                 }
             }
             if (lastEventSequence > reader.lastSequence()) {
@@ -225,15 +225,29 @@ public final class JournaledEngine implements AutoCloseable {
      * (MB-001).
      */
     public EventBatch process(Command command, long memberId) {
+        return process(command, memberId, 0);
+    }
+
+    /**
+     * Like {@link #process(Command, long)}, on behalf of a trader of a member, whom the journal records with the
+     * command (MB-005). Trader 0 is the member itself.
+     *
+     * @throws IllegalArgumentException if the member or trader ID is negative, or a trader other than 0 is named
+     *                                  for member 0; nothing is journaled
+     */
+    public EventBatch process(Command command, long memberId, long traderId) {
         Objects.requireNonNull(command, "command");
         if (memberId < 0) {
             throw new IllegalArgumentException("member ID must not be negative: " + memberId);
+        }
+        if (traderId < 0 || (memberId == 0 && traderId != 0)) {
+            throw new IllegalArgumentException("invalid trader " + traderId + " of member " + memberId);
         }
         requireUsable();
         long sequence = lastCommandSequence + 1;
         long timestamp = Math.max(timeSource.nowMicros(), lastTimestampMicros);
         try {
-            commands.append(Codec.encodeEntry(new JournalEntry(sequence, timestamp, command, memberId)));
+            commands.append(Codec.encodeEntry(new JournalEntry(sequence, timestamp, command, memberId, traderId)));
             if (options.fsync() == FsyncPolicy.EVERY_COMMAND) {
                 commands.force();
                 flushes++;
@@ -255,7 +269,8 @@ public final class JournaledEngine implements AutoCloseable {
             replicate();                        // RS-014: on the standby's device, with its seal, before any ack
         }
 
-        EventBatch batch = new EventBatch(sequence, timestamp, engine.process(command, memberId), memberId);
+        EventBatch batch = new EventBatch(sequence, timestamp, engine.process(command, memberId, traderId), memberId,
+                traderId);
         if (options.fsync() == FsyncPolicy.GROUP) {
             // Written after the flush: on the device the events never get ahead of their commands (ADR-0020 §3).
             unflushedBatches.add(Codec.encodeBatch(batch));

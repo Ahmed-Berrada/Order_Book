@@ -36,6 +36,9 @@ class OpenApiTest {
                 "/api/v1/members/{memberId}",
                 "/api/v1/members/{memberId}/limits",
                 "/api/v1/members/{memberId}/suspension",
+                "/api/v1/members/{memberId}/traders/{traderId}",
+                "/api/v1/members/{memberId}/traders/{traderId}/limits",
+                "/api/v1/members/{memberId}/traders/{traderId}/suspension",
                 "/api/v1/instruments/{symbol}/orders/{orderId}");
         document.extractingPath("$.paths['/api/v1/instruments/{symbol}/orders/{orderId}']").asMap()
                 .containsOnlyKeys("get", "put", "delete");

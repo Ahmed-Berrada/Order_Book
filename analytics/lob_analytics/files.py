@@ -10,10 +10,10 @@ from typing import Iterable, List, TextIO
 TRADE_COLUMNS = ("trade_id,trade_date,timestamp_utc,instrument,member_id,order_id,side,liquidity,price_ticks,"
                  "price,quantity,notional,fee_rate_bps,fee").split(",")
 
-#: Columns of the order records (RecordsExport.HEADER).
+#: Columns of the order records (RecordsExport.HEADER). The trader columns come last (MB-005).
 RECORD_COLUMNS = ("timestamp_utc,instrument,command_sequence,event_sequence,member_id,order_id,record,side,"
                   "order_type,time_in_force,price_ticks,quantity,counterparty_order_id,counterparty_member_id,"
-                  "detail").split(",")
+                  "detail,trader_id,counterparty_trader_id").split(",")
 
 
 class FormatError(ValueError):
@@ -51,6 +51,8 @@ class OrderRecord:
     detail: str
     price_ticks: str = ""
     counterparty_order_id: str = ""
+    trader_id: int = 0
+    counterparty_trader_id: str = ""
 
     @property
     def counterparty(self) -> int:
@@ -100,7 +102,8 @@ def read_records(source: TextIO) -> List[OrderRecord]:
             records.append(OrderRecord(_timestamp(row["timestamp_utc"]), row["instrument"], int(row["member_id"]),
                                        row["order_id"], row["record"], row["side"], row["quantity"],
                                        row["counterparty_member_id"], row["detail"], row["price_ticks"],
-                                       row["counterparty_order_id"]))
+                                       row["counterparty_order_id"], int(row["trader_id"]),
+                                       row["counterparty_trader_id"]))
             if row["record"] == "TRADE":
                 _ = records[-1].counterparty, int(row["quantity"])    # a trade names its maker's member
         except ValueError as e:
