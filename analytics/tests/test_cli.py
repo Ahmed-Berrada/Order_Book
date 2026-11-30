@@ -62,6 +62,23 @@ class CliTest(unittest.TestCase):
         code, _, err = self.run_cli("--trades", str(self.trades), "--alerts")
         self.assertEqual((code, err), (2, "error: --alerts needs --records\n"))
 
+    def test_momentum_ignition_is_reported_with_its_evidence_and_trader(self):
+        header = RECORDS.splitlines()[0]
+        rows = [f"2026-11-26T09:00:{i:02d}Z,PTX,{i + 1},{i + 1},1,{100 + i},TRADE,BUY,,,10000,10,{200 + i},2,,0,0"
+                for i in range(3)]
+        rows += [f"2026-11-26T09:04:{10 + i:02d}Z,PTX,{10 + i},{10 + i},5,{10 + i},TRADE,BUY,,,{10002 + 2 * i},10,"
+                 f"{20 + i},6,,3,0" for i in range(3)]
+        rows += ["2026-11-26T09:04:40Z,PTX,20,20,7,40,TRADE,BUY,,,10007,20,50,5,,0,0"]
+        self.records.write_text("\n".join([header] + rows) + "\n", encoding="utf-8")
+        code, out, _ = self.run_cli("--trades", str(self.trades), "--records", str(self.records), "--alerts", "--json")
+        self.assertEqual(code, 0)
+        alerts = json.loads(out)["alerts"]
+        self.assertEqual([(a["kind"], a["member_id"]) for a in alerts], [("MOMENTUM_IGNITION", 5)],
+                         "no trade before the 300 s before the day's last: no close to compare")
+        self.assertEqual((alerts[0]["evidence"]["traders"], alerts[0]["evidence"]["move_ticks"]), ([3], 6))
+        code, out, _ = self.run_cli("--trades", str(self.trades), "--records", str(self.records), "--alerts")
+        self.assertIn("| MOMENTUM_IGNITION | 2026-11-26 | PTX | 5 | 3 aggressive BUY orders", out)
+
     def test_errors(self):
         code, out, err = self.run_cli()
         self.assertEqual((code, out), (2, ""))
