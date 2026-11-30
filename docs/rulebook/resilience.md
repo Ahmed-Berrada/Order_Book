@@ -139,7 +139,10 @@ standby takes a snapshot only once the commands up to it are on its device, forc
 writes the snapshot whole, its SHA-256 checked, before renaming it: on its device no snapshot is ahead of its event
 journal, nor its event journal ahead of its command journal. It keeps the 2 newest, as the primary does. This is best
 effort: a snapshot that cannot be sent is logged and counted, and the instrument neither halts nor waits for it;
-acknowledgements wait for the command journal only (RS-014, RS-015). Promoted, the standby recovers from its newest
+acknowledgements wait for the command journal only (RS-014, RS-015). It never waits on, nor fails, an acknowledgement
+on the primary, but it shares the standby's network and device with the command journal: the event journal sent with
+it is paced, and forced on the standby at least every 8 MiB, so that a long catch-up lengthens the standby's flushes
+of commands little rather than by one flush of all of it. Promoted, the standby recovers from its newest
 usable snapshot and replays only the commands after it, completing the event journal from them (RS-007); a damaged
 snapshot is ignored for an older one or a full replay, as on any venue (RS-005). Both ends name the version of the
 replication protocol they speak, and a peer of another version is refused, with both versions in the refusal.

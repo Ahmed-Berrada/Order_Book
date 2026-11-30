@@ -506,6 +506,31 @@ class SnapshotReplicationTest {
     }
 
     @Test
+    void aLongCatchUpIsPacedOnThePrimaryAndForcedAsItGoesOnTheStandby() throws Exception {
+        startStandby();
+        commands("AAPL", 1, new byte[] {1, 2, 3});
+        Path directory = Files.createDirectories(primaryRoot.resolve("AAPL"));
+        byte[] events = new byte[(int) ReplicaSnapshots.FORCE_EVERY_BYTES + Replication.MAX_DATA_BYTES + 5];
+        new java.util.Random(7).nextBytes(events);                     // the standby interprets none of it
+        Files.write(directory.resolve(JournaledEngine.EVENTS_FILE), events);
+        Files.write(SnapshotStore.file(directory, 1), new byte[] {1, 2});
+        long rate = 24L << 20;
+        long started = System.nanoTime();
+        try (SnapshotReplicator replicator = new SnapshotReplicator(directory, "AAPL", new ReplicationTarget(
+                "127.0.0.1", standby.port(), SECRET, Duration.ofSeconds(5)), rate)) {
+            replicator.offer(new SnapshotReplicator.Offer(1, 3, events.length));
+            await(replicator::idle);
+            assertThat(replicator.failures()).isZero();
+            assertThat(replicator.replicated()).isEqualTo(1);
+        }
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).as("no faster than the rate")
+                .isGreaterThanOrEqualTo(Duration.ofMillis(events.length * 1_000L / rate));
+        assertThat(Files.readAllBytes(standbyRoot.resolve("AAPL").resolve(JournaledEngine.EVENTS_FILE)))
+                .isEqualTo(events);
+        assertThat(Files.readAllBytes(SnapshotStore.file(standbyRoot.resolve("AAPL"), 1))).containsExactly(1, 2);
+    }
+
+    @Test
     void aNewSnapshotConnectionReplacesTheOneHeld() throws Exception {
         startStandby();
         commands("AAPL", 1, new byte[] {1, 2, 3});

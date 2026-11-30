@@ -37,13 +37,17 @@ channel is bound into the proofs), over the same TLS (RS-017). A shared pool of 
 instrument's thread only hands over an offer, which never blocks; only the newest offer waits, so a sender behind
 skips to the latest snapshot. A failed transfer closes that connection, is counted
 (`lob_replication_snapshot_failures_total`) and logged by the service, and the next offer reconnects. Every exchange
-on it has a deadline of 10 minutes, the catch-up's: it is in no one's way.
+on it has a deadline of 10 minutes, the catch-up's, longer by the time its event journal takes at the paced rate
+below: it is in no one's way. The event journal is sent at no more than 64 MiB/s, a fixed cap
+(`SnapshotReplicator.EVENTS_BYTES_PER_SECOND`), so that a catch-up of gigabytes does not take the whole link at once.
 
 ### 3. Never ahead of the journals, on the standby's device
 
 The instrument offers a snapshot only once every command up to it is confirmed by the standby and its events are
 written here: with the lengths of the command and event journals at that point. The standby declines a snapshot whose
-command journal length it does not hold on its device, forces the events it appends before writing the snapshot, and
+command journal length it does not hold on its device, forces the events it appends before writing the snapshot (and
+every 8 MiB while it appends them: a catch-up forced once at its end wrote gigabytes in one flush, which the command
+journal's flushes on the same device waited behind), and
 writes the snapshot to a temporary file, forces it, checks it against the SHA-256 sent with it, and only then renames
 it and forces the directory. Whatever a crash keeps, no snapshot is ahead of the standby's event journal, and no event
 batch ahead of its command journal, which recovery would refuse (RS-004). It keeps the 2 newest, as the primary does.
@@ -80,8 +84,12 @@ an old one, and the instrument does not open (RS-015).
   journal, only with the commands since the last snapshot to reach it.
 - ➕ The command link is unchanged: RPO 0, the same round trips, the same halts. A snapshot that cannot be sent
   halts nothing and delays no acknowledgement.
-- ➖ Snapshots share the network, and the standby's disk, with the command link: a large event journal sent
-  after a reset competes with acknowledgements for bandwidth and device flushes. Nothing throttles it.
+- ➖ Snapshot traffic never waits on, nor fails, an acknowledgement on the primary, but it shares the standby's
+  network and device with the command link, and can lengthen the standby's flushes, so the round trip of every
+  acknowledgement. Measured: a 1.5 GiB catch-up forced once at its end raised the p99 of concurrent command flushes
+  from about 4 ms to about 245 ms. Pacing (64 MiB/s) and a flush every 8 MiB bound what any one command flush waits
+  behind; they do not remove it. The runbook recommends a device of its own for the standby's root and a limit on
+  the link where its network is shared.
 - ➖ Two connections per instrument on the standby (its cap is raised to 512), and the event journal crosses the
   network as well as the commands.
 - ➖ The standby's snapshot can lag the primary's by one interval or more after a failure; promotion then replays

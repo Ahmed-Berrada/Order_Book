@@ -29,6 +29,12 @@ final class ReplicaSnapshots implements Closeable {
     /** Larger offers are refused: a snapshot is one frame, its header and a payload of at most 1 MiB. */
     static final long MAX_SNAPSHOT_BYTES = FrameReader.HEADER_BYTES + FrameReader.MAX_PAYLOAD_BYTES;
 
+    /**
+     * The event journal is forced at least this often while a catch-up appends it: forced once at the end, gigabytes of
+     * dirty pages would be written in one flush, which the command journal's flushes on the same device wait behind.
+     */
+    static final long FORCE_EVERY_BYTES = 8L << 20;
+
     private final Path directory;
     private final Path events;
     private final LongSupplier confirmedCommands;
@@ -121,7 +127,7 @@ final class ReplicaSnapshots implements Closeable {
         }
         link.send(Replication.ACCEPT, ReplicationLink.body(out -> out.writeLong(eventsLength)));
         link.flush();
-        boolean appended = false;
+        long unforced = 0;
         while (eventsLength < eventsTarget) {
             ReplicationLink.Message message = link.receive();
             DataInputStream data = message.reader();
@@ -138,9 +144,13 @@ final class ReplicaSnapshots implements Closeable {
             while (buffer.hasRemaining()) {
                 eventsLength += events().write(buffer, eventsLength);
             }
-            appended = true;
+            unforced += bytes.length;
+            if (unforced >= FORCE_EVERY_BYTES) {
+                eventChannel.force(false);          // a little at a time: the command journal shares the device
+                unforced = 0;
+            }
         }
-        if (appended) {
+        if (unforced > 0) {
             eventChannel.force(false);              // before the snapshot that needs them
         }
         Path temporary = SnapshotStore.temporary(directory, sequence);

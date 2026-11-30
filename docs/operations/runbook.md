@@ -157,9 +157,14 @@ the venue's key, and the CA of the standby's certificate (RS-017). A standby bey
 venue at start-up, unless `lob.replication.allow-clear-text=true` says the network is encrypted already.
 Start the standby first: an instrument whose standby cannot be brought up to date does not open (RS-015). Bind it to
 the private interface only. Each instrument uses two connections to it: the command journal, synchronous, and its
-snapshots with the event journal up to them, best effort (RS-018). Run the same release on both: `replication
-protocol version 1, this standby speaks version 2` means the venue was not upgraded, `the standby hung up on the
-handshake` that the standby was not; stop the venue, upgrade the other, and start the standby first.
+snapshots with the event journal up to them, best effort (RS-018). The second never waits on an acknowledgement, but
+it shares the standby's network and device with the first: after a reset, or when a standby joins late, it sends the
+whole event journal (paced at 64 MiB/s, forced every 8 MiB), and the standby's command flushes, so acknowledgements,
+take longer meanwhile. Give the standby's root a device of its own, shared with no other workload, and where the
+replication network is shared, limit the link's bandwidth (traffic shaping) so that it leaves the command link room.
+Run the same release on both: `replication protocol version 1, this standby speaks version 2` means the venue was
+not upgraded, `the standby hung up on the handshake` that the standby was not; stop the venue, upgrade the other, and
+start the standby first.
 
 ## Failing over to the standby
 
