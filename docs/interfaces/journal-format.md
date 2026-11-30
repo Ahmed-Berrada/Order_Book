@@ -79,9 +79,11 @@ Then, by type:
 | 12 SUSPEND_TRADER | member ID (8), trader ID (8) |
 | 13 RESUME_TRADER | member ID (8), trader ID (8) |
 
-The trader ID ends the record. A record with exactly 8 bytes after its body reads them as the trader; a record
-that ends with its body, as versions 8 and 9 wrote it, is trader `0`. Any other remainder, a negative trader ID,
-or a trader other than `0` for member `0`, is corruption.
+The trader ID ends the record. In a file whose header has version 10 or later, every record has it, and one that
+ends with its body is corruption. In a file created with version 8 or 9, which goes on with version 10 records
+after an upgrade (see [Compatibility](#compatibility)), a record with exactly 8 bytes after its body reads them as
+the trader, and a record that ends with its body, as versions 8 and 9 wrote it, is trader `0`. Any other
+remainder, a negative trader ID, or a trader other than `0` for member `0`, is corruption.
 
 A **self-trade instruction** is a group (8; `0` for none) followed by a mode (1, see below).
 
@@ -96,7 +98,7 @@ A boolean is one byte, `0` or `1`; any other value is corruption.
 | 8 | member ID | the member of the command |
 | 4 | count | number of events that follow |
 | n | events | as below |
-| 8 | trader ID | the trader of the command, read as in a command record. Since version 10 |
+| 8 | trader ID | the trader of the command, read as in a command record: required in a file of version 10 or later. Since version 10 |
 
 Each event starts with its type (1 byte) and its event sequence number (8 bytes):
 
@@ -104,7 +106,7 @@ Each event starts with its type (1 byte) and its event sequence number (8 bytes)
 |---|---|---|
 | 1 | `OrderAccepted` | order ID (8) |
 | 2 | `OrderRejected` | order ID (8), reject reason (1) |
-| 3 | `TradeExecuted` | taker order ID (8), maker order ID (8), aggressor side (1), price (8), quantity (8), taker remaining (8), maker remaining (8), taker member (8), maker member (8). Read as traders `0`; written as 21 since version 10 |
+| 3 | `TradeExecuted` | taker order ID (8), maker order ID (8), aggressor side (1), price (8), quantity (8), taker remaining (8), maker remaining (8), taker member (8), maker member (8). Read as traders `0` in a file created with version 8 or 9, corruption in a file of version 10 or later; written as 21 since version 10 |
 | 4 | `OrderRested` | order ID (8), side (1), price (8), quantity (8), displayed quantity (8) |
 | 5 | `OrderCancelled` | order ID (8), cancelled quantity (8), cancel reason (1) |
 | 6 | `CancelRejected` | order ID (8), reject reason (1) |
@@ -121,7 +123,7 @@ Each event starts with its type (1 byte) and its event sequence number (8 bytes)
 | 17 | `MemberSuspended` | member ID (8), cancelled orders (8) |
 | 18 | `MemberResumed` | member ID (8) |
 | 19 | `MemberCommandRejected` | member ID (8), reject reason (1) |
-| 20 | `MassCancelled` | member ID (8), side (1; `0` for both), cancelled orders (8). Read as trader `0`; written as 26 since version 10 |
+| 20 | `MassCancelled` | member ID (8), side (1; `0` for both), cancelled orders (8). Read as trader `0` in a file created with version 9, corruption in a file of version 10 or later; written as 26 since version 10 |
 | 21 | `TradeExecuted` | the fields of type 3, then taker trader (8), maker trader (8) |
 | 22 | `TraderLimitsChanged` | member ID (8), trader ID (8), the five limits (8 each) |
 | 23 | `TraderSuspended` | member ID (8), trader ID (8), cancelled orders (8) |
@@ -239,6 +241,9 @@ Version 10 adds a trailing trader ID to every command record and event batch, wh
 trailing bytes: a venue upgraded to version 10 cannot go back to a version 9 binary once it has written a record.
 Records are only extended at their end, rather than the files rolled over, because the seal of a journal covers the
 SHA-256 of its bytes (RS-013) and the standby receives them byte for byte (RS-014). Upgrade the standby first.
+So a reader decodes each record by the version of its file's header: in a file created with version 8 or 9, a
+record may or may not have its trader, and events 3 and 20 read as trader `0`; in a file created with version 10,
+which only a version 10 writer has written, the trader is required and events 3 and 20 are corruption.
 
 | Version | Change |
 |---|---|
@@ -251,4 +256,4 @@ SHA-256 of its bytes (RS-013) and the standby receives them byte for byte (RS-01
 | 7 | Venue controls: the instrument header carries the tick table and the volatility band; `DAY` time in force; `DAY_EXPIRED`, `VOLATILITY_INTERRUPTION` and `INVALID_TICK_SIZE` codes; `VolatilityInterruption` event; the day attribute of resting orders and the reference price in snapshots (ADR-0014). Earlier versions are refused |
 | 8 | Members and risk: the member ID in every command record and event batch; `SetMemberLimits`, `SuspendMember` and `ResumeMember` commands and their events; the maker and taker member in `TradeExecuted`; the member of resting orders and parked stops; members' limits, suspensions and positions in snapshots; the risk reject codes and `KILL_SWITCH` (ADR-0015). Earlier versions are refused |
 | 9 | Mass cancel: `MassCancel` command, `MassCancelled` event, `MASS_CANCEL` code (RK-006). Version 8 files are read too: version 9 only adds codes |
-| 10 | Traders: a trailing trader ID on every command record and event batch; `SetTraderLimits`, `SuspendTrader` and `ResumeTrader` commands and their events; `TradeExecuted` (21) with the taker and maker trader and `MassCancelled` (26) with its trader, 3 and 20 still read as trader `0`; the trader of resting orders and parked stops and traders' limits, suspensions and positions in snapshots; `TRADER_SUSPENDED`, `INVALID_TRADER_LIMITS` and `INVALID_TRADER` codes (MB-005 to MB-008, RK-009 to RK-013). Versions 8 and 9 are read too, as trader `0` |
+| 10 | Traders: a trailing trader ID on every command record and event batch; `SetTraderLimits`, `SuspendTrader` and `ResumeTrader` commands and their events; `TradeExecuted` (21) with the taker and maker trader and `MassCancelled` (26) with its trader, 3 and 20 still read as trader `0` in version 8 and 9 files and refused in version 10 files; the trader of resting orders and parked stops and traders' limits, suspensions and positions in snapshots; `TRADER_SUSPENDED`, `INVALID_TRADER_LIMITS` and `INVALID_TRADER` codes (MB-005 to MB-008, RK-009 to RK-013). Versions 8 and 9 are read too, as trader `0`, with or without version 10 records appended |

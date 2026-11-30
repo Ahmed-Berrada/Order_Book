@@ -76,7 +76,8 @@ final class Codec {
     static final short FORMAT_VERSION = 10;
     /**
      * The oldest version this reader reads: 9 only adds codes to 8, and 10 adds codes and a trailing trader to
-     * records, which a record without one reads as trader 0. Snapshots are read by their own version.
+     * records, which a record without one, in a file created before version 10, reads as trader 0. Snapshots are
+     * read by their own version.
      */
     static final short OLDEST_READABLE_VERSION = 8;
     /** The first version with traders (MB-005). */
@@ -98,8 +99,11 @@ final class Codec {
     record StoredSnapshot(long lastCommandSequence, EngineSnapshot state) {
     }
 
-    /** A header and the version it was written with: a snapshot's layout depends on it. */
-    private record VersionedHeader(Header header, short version) {
+    /**
+     * A header and the version it was written with: a snapshot's layout depends on it, and so does how strictly a
+     * journal's records are read (a file begun at version 10 has traders in every record).
+     */
+    record VersionedHeader(Header header, short version) {
     }
 
     private Codec() {
@@ -113,6 +117,10 @@ final class Codec {
 
     static Header decodeHeader(byte[] payload) throws JournalCorruptedException {
         return decode(payload, Codec::readHeader);
+    }
+
+    static VersionedHeader decodeVersionedHeader(byte[] payload) throws JournalCorruptedException {
+        return decode(payload, Codec::readHeaderWithVersion);
     }
 
     private static void writeHeader(DataOutputStream out, Header header) throws IOException {
@@ -258,7 +266,13 @@ final class Codec {
         });
     }
 
+    /** A command record of a file of the current version. */
     static JournalEntry decodeEntry(byte[] payload) throws JournalCorruptedException {
+        return decodeEntry(payload, FORMAT_VERSION);
+    }
+
+    /** A command record of a file whose header has {@code fileVersion}: since version 10 it must end with a trader. */
+    static JournalEntry decodeEntry(byte[] payload, short fileVersion) throws JournalCorruptedException {
         return decode(payload, in -> {
             long sequence = in.readLong();
             long timestamp = in.readLong();
@@ -285,7 +299,7 @@ final class Codec {
             if (memberId < 0) {
                 throw new JournalCorruptedException("negative member ID " + memberId);
             }
-            long traderId = readTrader(in, memberId);
+            long traderId = readTrader(in, memberId, fileVersion);
             return new JournalEntry(sequence, timestamp, command, memberId, traderId);
         });
     }
@@ -305,7 +319,16 @@ final class Codec {
         });
     }
 
+    /** An event batch of a file of the current version. */
     static EventBatch decodeBatch(byte[] payload) throws JournalCorruptedException {
+        return decodeBatch(payload, FORMAT_VERSION);
+    }
+
+    /**
+     * An event batch of a file whose header has {@code fileVersion}: since version 10 it must end with a trader, and
+     * the event types without traders (3 and 20) are refused.
+     */
+    static EventBatch decodeBatch(byte[] payload, short fileVersion) throws JournalCorruptedException {
         return decode(payload, in -> {
             long commandSequence = in.readLong();
             long timestamp = in.readLong();
@@ -316,9 +339,9 @@ final class Codec {
             }
             List<Event> events = new ArrayList<>(Math.min(count, 64));
             for (int i = 0; i < count; i++) {
-                events.add(readEvent(in));
+                events.add(readEvent(in, fileVersion));
             }
-            long traderId = readTrader(in, memberId);
+            long traderId = readTrader(in, memberId, fileVersion);
             return new EventBatch(commandSequence, timestamp, events, memberId, traderId);
         });
     }
@@ -497,8 +520,12 @@ final class Codec {
         }
     }
 
-    private static Event readEvent(DataInputStream in) throws IOException {
+    private static Event readEvent(DataInputStream in, short fileVersion) throws IOException {
         byte type = in.readByte();
+        if (fileVersion >= TRADERS_VERSION && (type == 3 || type == 20)) {
+            throw new JournalCorruptedException("event type " + type + " without traders in a version "
+                    + fileVersion + " file");
+        }
         return switch (type) {
             case 1 -> new OrderAccepted(in.readLong(), in.readLong());
             case 2 -> new OrderRejected(in.readLong(), in.readLong(), readRejectReason(in));
@@ -654,12 +681,13 @@ final class Codec {
     }
 
     /**
-     * The trader that ends a version 10 record, or 0 for a record written before (MB-005): a remainder of 1 to 7
-     * bytes is left for the trailing-bytes check. A negative trader, or a trader other than 0 of member 0, is
-     * corruption.
+     * The trader that ends a version 10 record (MB-005). In a file begun before version 10, which may go on with
+     * version 10 records, a record without one is trader 0 and a remainder of 1 to 7 bytes is left for the
+     * trailing-bytes check; in a file begun at version 10 it is required. A negative trader, or a trader other than
+     * 0 of member 0, is corruption.
      */
-    private static long readTrader(DataInputStream in, long memberId) throws IOException {
-        long traderId = in.available() >= Long.BYTES ? in.readLong() : 0;
+    private static long readTrader(DataInputStream in, long memberId, short fileVersion) throws IOException {
+        long traderId = fileVersion >= TRADERS_VERSION || in.available() >= Long.BYTES ? in.readLong() : 0;
         if (traderId < 0 || (memberId == 0 && traderId != 0)) {
             throw new JournalCorruptedException("invalid trader " + traderId + " of member " + memberId);
         }
