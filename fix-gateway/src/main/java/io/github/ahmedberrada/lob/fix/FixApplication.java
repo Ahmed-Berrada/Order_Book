@@ -123,6 +123,8 @@ final class FixApplication implements Application, EventListener {
     private final List<SessionID> dropCopies;
     /** The self-trade instruction of each member session; a session not listed has none (SP-001). */
     private final Map<SessionID, SelfTradeInstruction> selfTrade;
+    /** The trader of each session that acts for one; a session not listed is trader 0, its member (MB-005). */
+    private final Map<SessionID, Long> traders;
     private final LogonAuthenticator authenticator;
     private volatile PeerCertificates certificates;       // null unless certificates are bound (AC-013)
     private final OrderRegistry registry = new OrderRegistry();
@@ -146,7 +148,12 @@ final class FixApplication implements Application, EventListener {
 
     FixApplication(MatchingService service, List<SessionID> dropCopies, Map<SessionID, SelfTradeInstruction> selfTrade,
             LogonAuthenticator authenticator) {
-        this(service, FixApplication::sendToTarget, dropCopies, selfTrade, authenticator);
+        this(service, dropCopies, selfTrade, Map.of(), authenticator);
+    }
+
+    FixApplication(MatchingService service, List<SessionID> dropCopies, Map<SessionID, SelfTradeInstruction> selfTrade,
+            Map<SessionID, Long> traders, LogonAuthenticator authenticator) {
+        this(service, FixApplication::sendToTarget, dropCopies, selfTrade, traders, authenticator);
     }
 
     FixApplication(MatchingService service, Sender sender) {
@@ -165,6 +172,13 @@ final class FixApplication implements Application, EventListener {
 
     FixApplication(MatchingService service, Sender sender, List<SessionID> dropCopies,
             Map<SessionID, SelfTradeInstruction> selfTrade, LogonAuthenticator authenticator) {
+        this(service, sender, dropCopies, selfTrade, Map.of(), authenticator);
+    }
+
+    FixApplication(MatchingService service, Sender sender, List<SessionID> dropCopies,
+            Map<SessionID, SelfTradeInstruction> selfTrade, Map<SessionID, Long> traders,
+            LogonAuthenticator authenticator) {
+        this.traders = Map.copyOf(traders);
         this.authenticator = authenticator;
         this.service = service;
         this.sender = sender;
@@ -193,7 +207,7 @@ final class FixApplication implements Application, EventListener {
 
     /**
      * Cancels all the session's member's open orders in one instrument (MassCancelRequestType 1) or in all of them
-     * (7), on one side or both (RK-006). Each order is reported cancelled with {@code Text=MASS_CANCEL}; then one
+     * (7), on one side or both (RK-006); from a trader's session, only that trader's (RK-013). Each order is reported cancelled with {@code Text=MASS_CANCEL}; then one
      * OrderMassCancelReport gives the number of orders cancelled (Rules of Engagement, OrderMassCancelRequest).
      */
     private void onMassCancel(Message request, SessionID session) throws FieldNotFound {
@@ -234,7 +248,7 @@ final class FixApplication implements Application, EventListener {
         }
         Map<String, CompletableFuture<EventBatch>> results = new LinkedHashMap<>();
         for (String s : symbols) {
-            results.put(s, service.submit(s, new MassCancel(side), memberOf(session), null));
+            results.put(s, service.submit(s, new MassCancel(side), memberOf(session), traderOf(session), null));
         }
         CompletableFuture.allOf(results.values().toArray(CompletableFuture[]::new)).whenComplete((ignored, f) -> {
             try {
@@ -362,7 +376,7 @@ final class FixApplication implements Application, EventListener {
             return;
         }
         NewOrderContext context = new NewOrderContext(session, clOrdId, instrument.get(), side, lots);
-        service.submit(symbol, command, memberOf(session), context).whenComplete((batch, failure) -> {
+        service.submit(symbol, command, memberOf(session), traderOf(session), context).whenComplete((batch, failure) -> {
             if (failure != null) {
                 onFailure(unwrap(failure), session, clOrdId, symbol, side, quantity);
             }
@@ -396,7 +410,7 @@ final class FixApplication implements Application, EventListener {
             return;
         }
         service.submit(order.instrument.symbol(), new CancelOrder(order.orderId), memberOf(session),
-                new CancelContext(clOrdId, order))
+                traderOf(session), new CancelContext(clOrdId, order))
                 .whenComplete((batch, failure) -> {
                     if (failure instanceof Throwable f && unwrap(f) instanceof RequestRefusedException refused) {
                         rejectCancel(session, order, clOrdId, origClOrdId, CxlRejReason.OTHER, refused.reason().name());
@@ -462,7 +476,7 @@ final class FixApplication implements Application, EventListener {
             return;
         }
         service.submit(order.instrument.symbol(), new ReplaceOrder(order.orderId, ticks, remaining),
-                        memberOf(session), new ReplaceContext(clOrdId, origClOrdId, order))
+                        memberOf(session), traderOf(session), new ReplaceContext(clOrdId, origClOrdId, order))
                 .whenComplete((batch, failure) -> {
                     if (failure instanceof Throwable f && unwrap(f) instanceof RequestRefusedException refused) {
                         refuseReplace(session, order, clOrdId, origClOrdId, CxlRejReason.OTHER,
@@ -808,6 +822,11 @@ final class FixApplication implements Application, EventListener {
     /** The member a session acts for: its self-trade group, which is its member ID (MB-002). */
     private long memberOf(SessionID session) {
         return selfTrade.getOrDefault(session, SelfTradeInstruction.NONE).group();
+    }
+
+    /** The trader of its member a session acts for: 0, the member itself, unless configured (MB-005). */
+    private long traderOf(SessionID session) {
+        return traders.getOrDefault(session, 0L);
     }
 
     private static int ordRejReason(RejectReason reason) {

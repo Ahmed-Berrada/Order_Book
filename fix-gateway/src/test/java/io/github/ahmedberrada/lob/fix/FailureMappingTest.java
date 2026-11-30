@@ -59,7 +59,7 @@ class FailureMappingTest {
 
     private Message reportFor(Throwable failure) throws Exception {
         when(service.instrument("AAPL")).thenReturn(Optional.of(FixVenue.AAPL));
-        when(service.submit(anyString(), any(), anyLong(), any())).thenReturn(CompletableFuture.failedFuture(failure));
+        when(service.submit(anyString(), any(), anyLong(), anyLong(), any())).thenReturn(CompletableFuture.failedFuture(failure));
         sent.clear();
         application.fromApp(Orders.market("B-" + System.nanoTime(), Side.BUY, "1"), SESSION);
         assertThat(sent).hasSize(1);
@@ -94,10 +94,10 @@ class FailureMappingTest {
     /** Places an order whose acknowledgement never arrives, and returns the context attached to it. */
     private Object pendingOrder(String clOrdId) throws Exception {
         when(service.instrument("AAPL")).thenReturn(Optional.of(FixVenue.AAPL));
-        when(service.submit(anyString(), any(), anyLong(), any())).thenReturn(new CompletableFuture<>());
+        when(service.submit(anyString(), any(), anyLong(), anyLong(), any())).thenReturn(new CompletableFuture<>());
         application.fromApp(Orders.limit(clOrdId, Side.BUY, "185.25", "10"), SESSION);
         ArgumentCaptor<Object> context = ArgumentCaptor.forClass(Object.class);
-        verify(service, atLeastOnce()).submit(anyString(), any(), anyLong(), context.capture());
+        verify(service, atLeastOnce()).submit(anyString(), any(), anyLong(), anyLong(), context.capture());
         return context.getValue();
     }
 
@@ -143,14 +143,14 @@ class FailureMappingTest {
     void refusedCancelIsACancelRejectAndUnknownCancelIsPending() throws Exception {
         acknowledgedOrder("B-1");
 
-        when(service.submit(anyString(), any(), anyLong(), any()))
+        when(service.submit(anyString(), any(), anyLong(), anyLong(), any()))
                 .thenReturn(CompletableFuture.failedFuture(new RequestRefusedException(Reason.HALTED, "AAPL")));
         Message refused = cancel("C-1", "B-1");
         assertThat(refused.getInt(CxlRejReason.FIELD)).isEqualTo(CxlRejReason.OTHER);
         assertThat(refused.getString(Text.FIELD)).isEqualTo("HALTED");
         assertThat(refused.getString(OrderID.FIELD)).isEqualTo("AAPL-1");
 
-        when(service.submit(anyString(), any(), anyLong(), any()))
+        when(service.submit(anyString(), any(), anyLong(), anyLong(), any()))
                 .thenReturn(CompletableFuture.failedFuture(new UncheckedIOException(new IOException("disk"))));
         Message unknown = cancel("C-2", "B-1");
         assertThat(unknown.getChar(ExecType.FIELD)).isEqualTo(ExecType.PENDING_CANCEL);
@@ -164,7 +164,7 @@ class FailureMappingTest {
     void aThrottledReplaceIsACancelRejectWithTheReason() throws Exception {
         acknowledgedOrder("B-1");
         for (Reason reason : List.of(Reason.THROTTLED, Reason.ORDER_TO_TRADE_LIMIT)) {
-            when(service.submit(anyString(), any(), anyLong(), any()))
+            when(service.submit(anyString(), any(), anyLong(), anyLong(), any()))
                     .thenReturn(CompletableFuture.failedFuture(new RequestRefusedException(reason, "AAPL")));
             OrderCancelReplaceRequest request = new OrderCancelReplaceRequest();
             request.setString(ClOrdID.FIELD, "R-" + reason);
@@ -210,16 +210,16 @@ class FailureMappingTest {
         io.github.ahmedberrada.lob.service.InstrumentConfig msft = new io.github.ahmedberrada.lob.service.InstrumentConfig(
                 "MSFT", new BigDecimal("0.01"), 1_000, new BigDecimal("1000.00"));
         when(service.instruments()).thenReturn(List.of(FixVenue.AAPL, msft));
-        when(service.submit(org.mockito.ArgumentMatchers.eq("AAPL"), any(), anyLong(), any()))
+        when(service.submit(org.mockito.ArgumentMatchers.eq("AAPL"), any(), anyLong(), anyLong(), any()))
                 .thenReturn(CompletableFuture.failedFuture(new UncheckedIOException(new IOException("disk"))));
-        when(service.submit(org.mockito.ArgumentMatchers.eq("MSFT"), any(), anyLong(), any()))
+        when(service.submit(org.mockito.ArgumentMatchers.eq("MSFT"), any(), anyLong(), anyLong(), any()))
                 .thenReturn(CompletableFuture.failedFuture(new RequestRefusedException(Reason.HALTED, "MSFT")));
         Message report = massCancelAll("M-1");
         assertThat(report.getChar(quickfix.field.MassCancelResponse.FIELD)).isEqualTo('7');
         assertThat(report.getInt(quickfix.field.TotalAffectedOrders.FIELD)).isZero();
         assertThat(report.getString(Text.FIELD)).isEqualTo("NOT_CANCELLED_IN MSFT HALTED; OUTCOME_UNKNOWN_IN AAPL");
 
-        when(service.submit(org.mockito.ArgumentMatchers.eq("AAPL"), any(), anyLong(), any()))
+        when(service.submit(org.mockito.ArgumentMatchers.eq("AAPL"), any(), anyLong(), anyLong(), any()))
                 .thenReturn(CompletableFuture.failedFuture(new RequestRefusedException(Reason.STOPPED, "AAPL")));
         Message rejected = massCancelAll("M-2");
         assertThat(rejected.getChar(quickfix.field.MassCancelResponse.FIELD)).as("every instrument refused").isEqualTo('0');
