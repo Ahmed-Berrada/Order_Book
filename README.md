@@ -11,7 +11,7 @@ a REST API on Spring Boot, and [published benchmarks](docs/performance.md).
 The goal is engineering rigour rather than feature count. The engine is **deterministic**,
 backed by **invariant tests**, and **measured before it is optimised**.
 
-> **Status: phases 0 to 4 and 10 complete; phases 5 to 9 in progress** (sub-phases 5a-5g, 6a-6e, 7a-7c, 8a-8h, 9a-9c, 9e and 9f
+> **Status: phases 0 to 4 and 10 complete; phases 5 to 9 in progress** (sub-phases 5a-5h, 6a-6e, 7a-7c, 8a-8h, 9a-9c, 9e and 9f
 > shipped, synchronous replication with manual failover; see the [Roadmap](#roadmap)).
 > **Performance:** [`docs/performance.md`](docs/performance.md) publishes the JMH and HdrHistogram results, an
 > open-loop (coordinated-omission-aware) end-to-end load tests over REST and FIX, the hardware, and JMH error bars.
@@ -478,7 +478,8 @@ java -cp "$CP:post-trade/target/post-trade-0.1.0-SNAPSHOT.jar" io.github.ahmedbe
 ```
 
 `transactions data/AAPL --tick-size 0.01 --reporting reporting.properties` writes the RTS 22 transaction reports
-of the members that are not investment firms, from the venue's reference data (LEIs, MIC, ISIN):
+of the members that are not investment firms, from the venue's reference data (LEIs, MIC, ISIN, and who each trader
+is, for the fields 57 to 60):
 [transaction reports](docs/compliance/transaction-reports.md).
 
 ```
@@ -566,9 +567,9 @@ The full plan, with exit criteria per phase, is in [`docs/ROADMAP.md`](docs/ROAD
 | 2 | **Durability & audit**: write-ahead journal, snapshots, crash recovery, replay | ✅ |
 | 3 | **Connectivity**: service layer, REST API, FIX order entry, mass cancel, trading status and drop copy, WebSocket and binary market data | ✅ |
 | 4 | **Venue functionality**: IOC / FOK / post-only / cancel-replace ✅, iceberg orders ✅, stop orders ✅, self-trade prevention ✅, trading phases and call auctions ✅, tick regime, DAY orders and volatility interruptions ✅; throttles and kill switch moved to phase 5 | ✅ |
-| 5 | **Pre-trade risk & members**: members, limits and the kill switch ✅, message-rate and order-to-trade throttles ✅, mass cancel ✅, restricted instruments and a venue-wide credit limit ✅, traders under members with their own limits and kill switch ✅; RTS 22 decision fields, session-level kill switch | ⏳ |
+| 5 | **Pre-trade risk & members**: members, limits and the kill switch ✅, message-rate and order-to-trade throttles ✅, mass cancel ✅, restricted instruments and a venue-wide credit limit ✅, traders under members with their own limits and kill switch ✅, RTS 22 decision and execution fields from the traders ✅; session-level kill switch | ⏳ |
 | 6 | **Performance**: JMH and HdrHistogram benchmarks ✅, O(1) cancel ✅, [published numbers](docs/performance.md) ✅, group commit ✅, end-to-end load tests over REST and FIX ✅; GC study | ⏳ |
-| 7 | **Regulatory evidence**: [rule matrix](docs/compliance/rule-matrix.md) ✅, [regulation mapping](docs/compliance/regulatory-mapping.md) ✅, [RTS 24 order records](docs/compliance/order-records.md) ✅; [surveillance alerts](docs/analytics.md#surveillance) ✅; [RTS 22 transaction reports](docs/compliance/transaction-reports.md) ✅ (from member LEIs; client data later); real-time surveillance | ⏳ |
+| 7 | **Regulatory evidence**: [rule matrix](docs/compliance/rule-matrix.md) ✅, [regulation mapping](docs/compliance/regulatory-mapping.md) ✅, [RTS 24 order records](docs/compliance/order-records.md) ✅; [surveillance alerts](docs/analytics.md#surveillance) ✅; [RTS 22 transaction reports](docs/compliance/transaction-reports.md) ✅ (from member LEIs and trader codes; client data later); real-time surveillance | ⏳ |
 | 8 | **Security & supply chain**: REST and FIX authentication ✅, roles and member binding ✅, lockout of repeated failed logins ✅, CodeQL / SBOM / signed provenance ✅, [threat model](docs/security/threat-model.md) ✅, TLS and mutual TLS for FIX ✅, sealed journals ✅, certificates bound to CompIDs ✅, OIDC bearer tokens ✅ | ⏳ |
 | 9 | **Operations & resilience**: [Prometheus metrics, probes and alerts](docs/operations/observability.md) ✅, OpenTelemetry traces ✅, [runbook](docs/operations/runbook.md) ✅, one writer per journal ✅, soak test ✅, container image, compose stack and Helm chart ✅, [HA design](docs/adr/0018-operations-and-high-availability.md) ✅; chaos tests (kill -9, full disk) ✅, synchronous replication to a standby with manual failover ✅; automatic failover | ⏳ |
 | 10 | **Post-trade & analytics** *(optional)*: [clearing trade file and maker/taker/auction fees](docs/interfaces/trade-file.md) ✅, [Python microstructure analytics](docs/analytics.md) ✅ | ✅ |
