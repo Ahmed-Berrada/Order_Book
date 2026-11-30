@@ -23,6 +23,7 @@ final class ReferenceEngine {
         final SelfTradeInstruction stp;
         boolean day;
         final long member = takerMember;
+        final long trader = takerTrader;
         long remaining;
         long visible;
 
@@ -40,7 +41,7 @@ final class ReferenceEngine {
     }
 
     private record Stop(long id, Side side, long stop, long limit, long quantity, SelfTradeInstruction stp,
-            long member) {
+            long member, long trader) {
     }
 
     private final Instrument instrument;
@@ -58,9 +59,31 @@ final class ReferenceEngine {
     private boolean pending;
     private long actor;                // who sent the command
     private long takerMember;          // whose order is entering, which differs for a released stop
+    private long actorTrader;          // the trader of the actor, 0 for the member itself
+    private long takerTrader;          // the trader of the entering order
     private final java.util.Map<Long, MemberLimits> limits = new java.util.HashMap<>();
     private final java.util.Set<Long> suspended = new java.util.HashSet<>();
     private final java.util.Map<Long, Long> net = new java.util.HashMap<>();
+    /** Traders' positions, by "member/trader", traders other than 0 only (RK-011). */
+    private final java.util.Map<String, Long> traderNet = new java.util.HashMap<>();
+
+    long traderNetPosition(long member, long trader) {
+        return traderNet.getOrDefault(member + "/" + trader, 0L);
+    }
+
+    private void moveTraders(long buyMember, long buyTrader, long sellMember, long sellTrader, long quantity) {
+        if (buyTrader != 0) {
+            traderNet.merge(buyMember + "/" + buyTrader, quantity, Long::sum);
+        }
+        if (sellTrader != 0) {
+            traderNet.merge(sellMember + "/" + sellTrader, -quantity, Long::sum);
+        }
+    }
+
+    /** MB-003, MB-007: whether the actor may cancel or replace an order of this member and trader. */
+    private boolean owns(long member, long trader) {
+        return actor == 0 || (member == actor && (actorTrader == 0 || trader == actorTrader));
+    }
 
     long netPosition(long member) {
         return net.getOrDefault(member, 0L);
@@ -75,8 +98,14 @@ final class ReferenceEngine {
     }
 
     List<Event> process(Command command, long member) {
+        return process(command, member, 0);
+    }
+
+    List<Event> process(Command command, long member, long trader) {
         actor = member;
         takerMember = member;
+        actorTrader = trader;
+        takerTrader = trader;
         List<Event> events = new ArrayList<>();
         commandTrades.clear();
         switch (command) {
@@ -121,7 +150,7 @@ final class ReferenceEngine {
             reason = RejectReason.INVALID_SELF_TRADE_GROUP;
         }
         Stop stop = new Stop(id, order.side(), order.stopPriceTicks(), order.limitPriceTicks(), order.quantity(),
-                order.selfTrade(), actor);
+                order.selfTrade(), actor, actorTrader);
         if (reason == null && lastTrade != 0 && triggers(stop, lastTrade)) {
             reason = RejectReason.STOP_PRICE_ALREADY_REACHED;
         }
@@ -153,6 +182,7 @@ final class ReferenceEngine {
             }
             stops.remove(next);
             takerMember = next.member();
+            takerTrader = next.trader();
             events.add(new StopTriggered(++lastSequence, next.id()));
             boolean isLimit = next.limit() != 0;
             complete(next.id(), next.side(), next.limit(), isLimit, next.quantity(),
@@ -189,7 +219,7 @@ final class ReferenceEngine {
         RejectReason reason;
         if (phase == TradingPhase.CLOSED) {
             reason = RejectReason.NOT_ALLOWED_IN_PHASE;
-        } else if (order == null || (actor != 0 && order.member != actor)) {
+        } else if (order == null || !owns(order.member, order.trader)) {
             reason = RejectReason.UNKNOWN_ORDER;
         } else {
             reason = validate(replace.priceTicks(), true, replace.quantity());
@@ -216,6 +246,7 @@ final class ReferenceEngine {
         }
         resting.remove(order);
         takerMember = order.member;
+        takerTrader = order.trader;
         if (phase == TradingPhase.CALL) {
             Resting entering = new Resting(order.id, order.side, replace.priceTicks(), replace.quantity(),
                     order.postOnly, order.display, order.stp);
@@ -240,14 +271,14 @@ final class ReferenceEngine {
 
     private void cancel(long orderId, List<Event> events) {
         for (Stop stop : stops) {
-            if (stop.id() == orderId && (actor == 0 || stop.member() == actor)) {
+            if (stop.id() == orderId && owns(stop.member(), stop.trader())) {
                 stops.remove(stop);
                 events.add(new OrderCancelled(++lastSequence, orderId, stop.quantity(), CancelReason.CLIENT_REQUEST));
                 return;
             }
         }
         for (Resting order : resting) {
-            if (order.id == orderId && (actor == 0 || order.member == actor)) {
+            if (order.id == orderId && owns(order.member, order.trader)) {
                 resting.remove(order);
                 events.add(new OrderCancelled(++lastSequence, orderId, order.remaining, CancelReason.CLIENT_REQUEST));
                 return;
@@ -326,14 +357,20 @@ final class ReferenceEngine {
         });
     }
 
-    /** RK-006: the actor's open orders on the side (every member's for the operator), in order of order ID. */
+    /**
+     * RK-006, RK-013: the actor's open orders on the side (every member's for the operator, only the trader's for a
+     * trader other than 0), in order of order ID.
+     */
     private void massCancel(Side side, List<Event> events) {
         long member = actor;
+        long trader = actorTrader;
         List<Resting> orders = resting.stream()
-                .filter(o -> (member == 0 || o.member == member) && (side == null || o.side == side)).toList();
+                .filter(o -> (member == 0 || o.member == member) && (trader == 0 || o.trader == trader)
+                        && (side == null || o.side == side)).toList();
         List<Stop> parked = stops.stream()
-                .filter(s -> (member == 0 || s.member() == member) && (side == null || s.side() == side)).toList();
-        events.add(new MassCancelled(++lastSequence, member, side, orders.size() + parked.size()));
+                .filter(s -> (member == 0 || s.member() == member) && (trader == 0 || s.trader() == trader)
+                        && (side == null || s.side() == side)).toList();
+        events.add(new MassCancelled(++lastSequence, member, side, orders.size() + parked.size(), trader));
         java.util.TreeMap<Long, long[]> cancels = new java.util.TreeMap<>();
         orders.forEach(o -> cancels.put(o.id, new long[] {o.remaining}));
         parked.forEach(s -> cancels.put(s.id(), new long[] {s.quantity()}));
@@ -474,10 +511,11 @@ final class ReferenceEngine {
             Resting taker = buy.id > sell.id ? buy : sell;
             Resting maker = taker == buy ? sell : buy;
             events.add(new TradeExecuted(++lastSequence, taker.id, maker.id, taker.side, price, fill,
-                    taker.remaining, maker.remaining, taker.member, maker.member));
+                    taker.remaining, maker.remaining, taker.member, maker.member, taker.trader, maker.trader));
             long signed = taker.side == Side.BUY ? fill : -fill;
             net.merge(taker.member, signed, Long::sum);
             net.merge(maker.member, -signed, Long::sum);
+            moveTraders(buy.member, buy.trader, sell.member, sell.trader, fill);
             if (buy.remaining == 0) {
                 resting.remove(buy);
                 b++;
@@ -640,10 +678,15 @@ final class ReferenceEngine {
                 resting.remove(best);
             }
             events.add(new TradeExecuted(++lastSequence, id, best.id, side, best.price, fill, left, best.remaining,
-                    takerMember, best.member));
+                    takerMember, best.member, takerTrader, best.trader));
             long signed = side == Side.BUY ? fill : -fill;
             net.merge(takerMember, signed, Long::sum);
             net.merge(best.member, -signed, Long::sum);
+            if (side == Side.BUY) {
+                moveTraders(takerMember, takerTrader, best.member, best.trader, fill);
+            } else {
+                moveTraders(best.member, best.trader, takerMember, takerTrader, fill);
+            }
             lastTrade = best.price;
             if (reference == 0) {
                 reference = lastTrade;

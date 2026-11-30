@@ -76,7 +76,7 @@ public final class OrderBook {
                 for (Order order : level.orders()) {
                     orders.add(new RestingOrder(order.orderId, order.side, order.priceTicks,
                             order.remainingQuantity, order.postOnly, order.displayQuantity, order.displayed,
-                            order.selfTrade, order.day, order.memberId));
+                            order.selfTrade, order.day, order.memberId, order.traderId));
                 }
             }
         }
