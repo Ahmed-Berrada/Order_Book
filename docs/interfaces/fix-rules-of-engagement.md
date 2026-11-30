@@ -9,7 +9,7 @@ specified in the [rulebook](../rulebook/); this document only covers the protoco
 | Item | Value |
 |---|---|
 | Protocol | FIX 4.4 over TCP |
-| Venue `SenderCompID` / member `TargetCompID` | `LOB` / one per member, declared in the venue configuration |
+| Venue `SenderCompID` / member `TargetCompID` | `LOB` / one per member, and one per trader of a member, declared in the venue configuration (see Members and limits) |
 | Heartbeat interval | Set by the member in Logon (`108`), 30 s recommended |
 | Sequence numbers | Persisted by the venue across restarts and reconnections |
 | Resend | Standard `ResendRequest` / `SequenceReset`. Messages sent while a member is disconnected (for example fills of its resting orders) are delivered by resend after it logs on again |
@@ -59,7 +59,9 @@ price with a smaller or equal quantity keeps the order's place in the queue; any
 ### OrderMassCancelRequest (`35=q`)
 
 `11 ClOrdID`, `530 MassCancelRequestType`, `60 TransactTime`, and optionally `55 Symbol` and `54 Side`. Cancels
-all the session's member's open orders, resting and parked stops, on that side or on both (RK-006):
+all the session's member's open orders, resting and parked stops, on that side or on both (RK-006); from a trader's
+session, only that trader's orders (RK-013), and from the member's own session, all the member's, its traders'
+included:
 
 | `530` | Scope |
 |---|---|
@@ -108,21 +110,22 @@ is not announced when it happens: it shows at the next logon or request.
 
 ### Self-trade prevention
 
-Every member session is its own [self-trade prevention](../rulebook/self-trade-prevention.md) group:
-orders sent on one session never trade with each other, whichever instrument they are for. Nothing is
-sent in the order; the venue applies the group of the session it arrives on, so a member cannot choose
-or dodge it. The *mode* is a venue setting (`lob.fix.self-trade-mode`), the same for every member:
+Every member is its own [self-trade prevention](../rulebook/self-trade-prevention.md) group, shared by all its
+sessions, its traders' included: orders sent on the sessions of one member never trade with each other, whichever
+instrument they are for. Nothing is sent in the order; the venue applies the group of the session it arrives on, so
+a member cannot choose or dodge it. The *mode* is a venue setting (`lob.fix.self-trade-mode`), the same for every member:
 
-| Mode | When an order meets one of its own session's resting orders |
+| Mode | When an order meets one of its own member's resting orders |
 |---|---|
 | `CANCEL_NEWEST` (default) | The new order's remaining quantity is cancelled |
 | `CANCEL_OLDEST` | The resting order is cancelled, and matching continues |
 | `CANCEL_BOTH` | Both are cancelled |
 
 Each cancel is an ExecutionReport `150=4 / 39=4` with `Text=SELF_TRADE_PREVENTION`, sent to the owner of
-the cancelled order, in event order (SP-005). The group is derived from the session's CompID (see
-`FixGatewayConfig.selfTradeGroup`), so it does not change when members are added or reordered. Orders
-from other channels, such as REST, have no group and trade with anyone, members' orders included.
+the cancelled order, in event order (SP-005). The group is the member ID configured for the session, or else a
+number derived from the session's CompID (see `FixGatewayConfig.selfTradeGroup`), so it does not change when members
+are added or reordered. The venue does not start if two members would share a group. Orders from other channels,
+such as REST, have no group and trade with anyone, members' orders included.
 
 ## Execution reports (`35=8`)
 
@@ -165,7 +168,7 @@ the stop's owner, as its own, even though another member's order caused the trig
 | Unsupported field value (Side other than buy/sell, TimeInForce, ExecInst, OrdType), price or ExecInst on a market order, price missing on a limit order | `11` Unsupported order characteristic | `UNSUPPORTED_SIDE`, `UNSUPPORTED_TIME_IN_FORCE`, `UNSUPPORTED_EXEC_INST`, `UNSUPPORTED_ORD_TYPE`, `PRICE_NOT_ALLOWED_FOR_MARKET`, `POST_ONLY_NOT_ALLOWED_FOR_MARKET`, `MAX_FLOOR_NOT_ALLOWED_FOR_MARKET`, `PRICE_REQUIRED_FOR_LIMIT`, `STOP_PRICE_REQUIRED`, `STOP_PRICE_NOT_ALLOWED`, `STOP_ORDER_ATTRIBUTES` (TimeInForce, ExecInst or MaxFloor on a stop order) |
 | Time in force not allowed for the order (GTC market order, post-only IOC or FOK) | `11` Unsupported order characteristic | `INVALID_TIME_IN_FORCE` |
 | Zero, negative or fractional quantity or MaxFloor; MaxFloor above the quantity or on an IOC or FOK order | `13` Incorrect quantity | `INVALID_QUANTITY`, `FRACTIONAL_QUANTITY`, `INVALID_DISPLAY_QUANTITY` |
-| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's message rate (OE-008) or order-to-trade ratio (OE-009), an instrument the member is restricted from (RK-007), the member's credit limit (RK-008) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT` |
+| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's message rate (OE-008) or order-to-trade ratio (OE-009), an instrument the member is restricted from (RK-007), the member's credit limit (RK-008), a suspended trader (RK-012) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `TRADER_SUSPENDED` |
 
 Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals before the engine carry
 `OrderID=NONE` and were not journaled.
@@ -226,8 +229,12 @@ answered with a `BusinessMessageReject`, reason `6` (Not authorized) (DC-002).
   limit GTC orders and stops, and rejects the rest with `OrdRejReason=2` (Exchange closed) and text
   `NOT_ALLOWED_IN_PHASE`; the same reason is given for every new order while the instrument is closed.
   Auction fills are reported as ordinary `ExecType=Trade` reports at the auction price.
-- The operator's kill switch (REST) cancels all of a member's orders and suspends it; each order is reported as
-  `ExecType=4` with `Text=KILL_SWITCH`. A member's own mass cancel is `35=q` (above).
+- The operator's kill switch (REST) cancels all of a member's orders and suspends it, or a trader's orders and
+  suspends that trader; each order is reported as `ExecType=4` with `Text=KILL_SWITCH`. A member's own mass cancel
+  is `35=q` (above). There is no kill switch per session yet: with one session per trader, a trader's is the
+  session's.
+- One session per trader, and per member for the member itself: two CompIDs for the same trader stop the venue
+  from starting.
 
 ## Members and limits
 
@@ -237,3 +244,11 @@ limits ([members and risk](../rulebook/members-and-risk.md)) apply to its orders
 rejected with `OrdRejReason=3` (Order exceeds limit) and `Text` naming the limit (`RISK_ORDER_QUANTITY`,
 `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`, `RISK_POSITION`); a suspended member's orders
 are rejected with `OrdRejReason=99` and `Text=MEMBER_SUSPENDED`.
+
+A session listed under a **trader** of its member (`lob.members[i].traders[j].fix-comp-ids`, also listed in
+`lob.fix.members`) acts for that trader (MB-005, AC-016); a session listed under the member acts for the member
+itself, trader `0`. A trader's orders are checked against the member's limits first, then against the trader's own
+(RK-010), with the same `OrdRejReason` and `Text`; a suspended trader's orders are rejected with `OrdRejReason=99`
+and `Text=TRADER_SUSPENDED`. A trader's session cancels and replaces only its own orders, and an order of another
+session is unknown to it anyway (ClOrdIDs are per session). Restricted instruments, the credit limit and the
+throttles stay the member's, shared by its traders.
