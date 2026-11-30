@@ -517,28 +517,31 @@ public final class JournaledEngine implements AutoCloseable {
             return;
         }
         closed = true;
-        // closed in reverse: the seal file, the journals, and the directory lock last (RS-011)
+        // closed in reverse: the standby's connections, the seal file, the journals, and the directory lock last
+        // (RS-011): nothing of this instance still reads or sends the journals once another may open them
         try (lock; commands; events; sealer) {
-            if (!failed) {
-                commands.force();
-                events.force();
-                if (sealer != null && sealer.unsealed()) {
-                    sealer.seal(lastCommandSequence, lastTimestampMicros);      // RS-013: sealed at close
+            try {
+                if (snapshotReplica != null) {
+                    snapshotReplica.close();            // best effort: what the standby stored stays (RS-018)
                 }
-                if (replica != null) {
-                    try {
-                        replica.replicate(lastCommandSequence);
-                    } catch (IOException e) {
-                        // the standby holds every acknowledged command already; only the last seal may be missing
+                if (!failed) {
+                    commands.force();
+                    events.force();
+                    if (sealer != null && sealer.unsealed()) {
+                        sealer.seal(lastCommandSequence, lastTimestampMicros);  // RS-013: sealed at close
+                    }
+                    if (replica != null) {
+                        try {
+                            replica.replicate(lastCommandSequence);
+                        } catch (IOException e) {
+                            // the standby holds every acknowledged command already; only the last seal may be missing
+                        }
                     }
                 }
-            }
-        } finally {
-            if (snapshotReplica != null) {
-                snapshotReplica.close();
-            }
-            if (replica != null) {
-                replica.close();
+            } finally {
+                if (replica != null) {
+                    replica.close();
+                }
             }
         }
     }

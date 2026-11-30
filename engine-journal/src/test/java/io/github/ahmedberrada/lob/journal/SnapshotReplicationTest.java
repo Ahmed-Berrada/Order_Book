@@ -258,7 +258,11 @@ class SnapshotReplicationTest {
             assertThat(engine.snapshotReplicator().idle()).as("still trying to connect").isFalse();
             assertThat(Files.readAllBytes(replica().resolve(JournaledEngine.COMMANDS_FILE)))
                     .isEqualTo(Files.readAllBytes(primary().resolve(JournaledEngine.COMMANDS_FILE)));
+            SnapshotReplicator replicator = engine.snapshotReplicator();
+            assertThat(replicator.transferring()).as("connecting").isTrue();
             Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), engine::close);
+            assertThat(replicator.transferring()).as("stopped before the directory lock was released").isFalse();
+            DirectoryLock.acquire(primary()).close();
         }
         assertThat(SnapshotStore.newestFirst(replica())).isEmpty();
     }

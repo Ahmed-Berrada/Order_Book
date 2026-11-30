@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The primary's side of snapshot replication (RS-018, ADR-0028): sends the standby each new snapshot of an instrument,
@@ -33,6 +34,9 @@ final class SnapshotReplicator implements AutoCloseable {
 
     /** How long connecting, comparing the event journals, or one transfer may take before the connection is closed. */
     static final Duration DEADLINE = ReplicationClient.CATCH_UP;
+
+    /** How long closing waits for a transfer it ended to stop. */
+    static final Duration CLOSING = Duration.ofSeconds(2);
 
     /** Shared by every instrument; each sends one transfer at a time. */
     private static final ExecutorService SENDERS = Executors.newFixedThreadPool(2, r -> {
@@ -56,6 +60,8 @@ final class SnapshotReplicator implements AutoCloseable {
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private final AtomicLong replicated = new AtomicLong();
     private final AtomicLong failures = new AtomicLong();
+    /** Held while a transfer runs: closing waits for it to end, so nothing reads the journals after the close. */
+    private final ReentrantLock sending = new ReentrantLock();
     private volatile IOException lastFailure;
     private volatile boolean closed;
     private volatile Socket connecting;
@@ -96,6 +102,11 @@ final class SnapshotReplicator implements AutoCloseable {
         return lastFailure;
     }
 
+    /** Whether a transfer is under way. */
+    boolean transferring() {
+        return sending.isLocked();
+    }
+
     /** Whether no offer is waiting or being sent. */
     boolean idle() {
         return pending.get() == null && !scheduled.get();
@@ -111,17 +122,19 @@ final class SnapshotReplicator implements AutoCloseable {
                 }
                 continue;
             }
-            if (closed) {
-                continue;
-            }
+            sending.lock();
             try {
-                within(() -> send(offer));
+                if (!closed) {
+                    within(() -> send(offer));
+                }
             } catch (IOException | RuntimeException e) {
                 if (!closed) {
                     lastFailure = new IOException("snapshot " + offer.sequence() + " of " + symbol
                             + " did not reach the standby: " + e, e);
                     failures.incrementAndGet();
                 }
+            } finally {
+                sending.unlock();
             }
         }
     }
@@ -283,11 +296,21 @@ final class SnapshotReplicator implements AutoCloseable {
         link = null;
     }
 
-    /** Drops what waits and ends a transfer under way: the standby keeps what it has stored. */
+    /**
+     * Drops what waits and ends a transfer under way, waiting a moment for it to stop: the standby keeps what it has
+     * stored.
+     */
     @Override
     public void close() {
         closed = true;
         pending.set(null);
         disconnect();
+        try {
+            if (sending.tryLock(CLOSING.toMillis(), TimeUnit.MILLISECONDS)) {
+                sending.unlock();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
