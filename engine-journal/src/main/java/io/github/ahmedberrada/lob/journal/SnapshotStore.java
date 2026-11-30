@@ -4,11 +4,9 @@ import io.github.ahmedberrada.lob.core.EngineSnapshot;
 import io.github.ahmedberrada.lob.core.Instrument;
 import io.github.ahmedberrada.lob.core.MatchingEngine;
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -18,7 +16,8 @@ import java.util.stream.Stream;
 /**
  * Snapshot files of one instrument: {@code snapshot-<command sequence>.snap}, each holding a single
  * frame. A snapshot is written to a temporary file, flushed, then atomically renamed, so a crash leaves
- * either the complete new file or none of it.
+ * either the complete new file or none of it. The {@link #RETAINED} newest are kept, here and on a standby that
+ * receives them (RS-018).
  */
 final class SnapshotStore {
 
@@ -36,16 +35,41 @@ final class SnapshotStore {
     }
 
     void write(long lastCommandSequence, EngineSnapshot state) throws IOException {
-        Path target = directory.resolve(PREFIX + String.format("%020d", lastCommandSequence) + SUFFIX);
-        Path temporary = directory.resolve(target.getFileName() + TEMPORARY);
+        Path target = file(directory, lastCommandSequence);
+        Path temporary = temporary(directory, lastCommandSequence);
         byte[] payload = Codec.encodeSnapshot(new Codec.StoredSnapshot(lastCommandSequence, state));
         try (FrameWriter writer = new FrameWriter(temporary, 0)) {
             writer.append(payload);
             writer.force();
         }
+        install(directory, temporary, target);
+    }
+
+    /** The file of the snapshot taken after a command. */
+    static Path file(Path directory, long lastCommandSequence) {
+        return directory.resolve(PREFIX + String.format("%020d", lastCommandSequence) + SUFFIX);
+    }
+
+    /** Where that snapshot is written before it is complete. */
+    static Path temporary(Path directory, long lastCommandSequence) {
+        return directory.resolve(file(directory, lastCommandSequence).getFileName() + TEMPORARY);
+    }
+
+    /** The command sequence a snapshot file is named after, or 0 for a name this store does not write. */
+    static long sequence(Path file) {
+        String name = file.getFileName().toString();
+        String digits = name.substring(PREFIX.length(), name.length() - SUFFIX.length());
+        return digits.matches("0\\d{19}") ? Long.parseLong(digits) : 0;
+    }
+
+    /**
+     * Renames a complete, flushed temporary file to its snapshot, makes the rename durable, and deletes all but the
+     * {@link #RETAINED} newest snapshots.
+     */
+    static void install(Path directory, Path temporary, Path target) throws IOException {
         Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        forceDirectory();
-        List<Path> snapshots = newestFirst();
+        Replication.forceDirectory(directory);
+        List<Path> snapshots = newestFirst(directory);
         for (Path old : snapshots.subList(Math.min(RETAINED, snapshots.size()), snapshots.size())) {
             Files.deleteIfExists(old);
         }
@@ -53,6 +77,10 @@ final class SnapshotStore {
 
     /** Snapshot files, newest first. Leftover temporary files from a crash are deleted. */
     List<Path> newestFirst() throws IOException {
+        return newestFirst(directory);
+    }
+
+    static List<Path> newestFirst(Path directory) throws IOException {
         List<Path> snapshots = new ArrayList<>();
         try (Stream<Path> files = Files.list(directory)) {
             for (Path file : files.toList()) {
@@ -86,15 +114,6 @@ final class SnapshotStore {
             return Optional.of(snapshot);
         } catch (JournalCorruptedException | IllegalArgumentException e) {
             return Optional.empty();
-        }
-    }
-
-    /** Makes the rename durable. Not supported on every platform, where it is skipped. */
-    private void forceDirectory() {
-        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-            channel.force(true);
-        } catch (IOException e) {
-            // Windows cannot open a directory as a channel; the rename is still atomic there.
         }
     }
 }

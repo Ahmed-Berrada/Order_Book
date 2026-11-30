@@ -26,7 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * The standby (RS-014): keeps, for each instrument a primary replicates, a byte-for-byte copy of its command journal
  * and seal file under {@code root/<symbol>}, appends only what follows what it holds, and confirms once it is on the
  * device. It never interprets the commands: promoted, the directory is opened as an ordinary venue's, and recovery
- * rebuilds the rest (RS-002, RS-007).
+ * rebuilds the rest (RS-002, RS-007). On a second connection per instrument it also keeps the primary's snapshots and
+ * its event journal up to them, never ahead of the commands it holds, so that recovery starts from the newest snapshot
+ * (RS-018, {@link ReplicaSnapshots}).
  *
  * <p>It proves the shared secret to the primary and requires the primary to prove it ({@link ReplicationLink}). It
  * refuses a primary whose term is lower than the standby's (RS-016): the higher of the instrument's term and the
@@ -42,8 +44,8 @@ public final class ReplicaServer implements Closeable {
     /** How long a connection may take to authenticate. */
     static final Duration HANDSHAKE = Duration.ofSeconds(10);
 
-    /** Connections served at once; more are closed on accept. */
-    static final int MAX_CONNECTIONS = 256;
+    /** Connections served at once, two per instrument; more are closed on accept. */
+    static final int MAX_CONNECTIONS = 512;
 
     private static final String SYMBOL = "[A-Z0-9][A-Z0-9._-]{0,31}";
 
@@ -66,6 +68,11 @@ public final class ReplicaServer implements Closeable {
     private final Thread acceptor;
     private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
     private final Map<String, Holder> holders = new ConcurrentHashMap<>();
+    /** The connections replicating snapshots, and what keeps two of an instrument from writing at once. */
+    private final Map<String, Holder> snapshotHolders = new ConcurrentHashMap<>();
+    private final Map<String, java.util.concurrent.locks.ReentrantLock> snapshotLocks = new ConcurrentHashMap<>();
+    /** The length of each instrument's command journal on the device: a snapshot is never ahead of it (RS-018). */
+    private final Map<String, Long> confirmed = new ConcurrentHashMap<>();
     private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     private final Object terms = new Object();
     private boolean closed;
@@ -178,15 +185,24 @@ public final class ReplicaServer implements Closeable {
         boolean authenticated;
         try {
             hello = link.readHello();
-            authenticated = link.authenticate(secret, hello);
+            authenticated = hello.version() == Replication.VERSION && link.authenticate(secret, hello);
         } finally {
             deadline.cancel(false);
         }
         if (!settled.compareAndSet(false, true)) {
             return;                                 // the deadline won: the socket is closed
         }
+        if (hello.version() != Replication.VERSION) {
+            link.refuse("replication protocol version " + hello.version() + ", this standby speaks version "
+                    + Replication.VERSION + ": run the same release on both");
+            return;
+        }
         if (!authenticated) {
             link.refuse("authentication failed");
+            return;
+        }
+        if (hello.channel() != Replication.COMMANDS && hello.channel() != Replication.SNAPSHOTS) {
+            link.refuse("no such channel: " + hello.channel());
             return;
         }
         String symbol = hello.symbol();
@@ -202,6 +218,10 @@ public final class ReplicaServer implements Closeable {
             link.refuse("not a symbol: " + symbol);     // never a path outside its own directory of the root
             return;
         }
+        if (hello.channel() == Replication.SNAPSHOTS) {
+            serveSnapshots(socket, link, symbol, hello.term(), directory);
+            return;
+        }
         if (!Files.isDirectory(directory)) {
             Files.createDirectories(directory);
             Replication.forceDirectory(root);       // the instrument's directory survives a power loss
@@ -215,6 +235,7 @@ public final class ReplicaServer implements Closeable {
                 return;
             }
             try (ReplicaFiles files = new ReplicaFiles(directory)) {
+                confirmed.merge(symbol, files.length(0), Math::max);
                 link.send(Replication.WELCOME, ReplicationLink.body(out -> {
                     out.writeLong(hello.term());
                     for (int f = 0; f < Replication.FILES.length; f++) {
@@ -223,7 +244,7 @@ public final class ReplicaServer implements Closeable {
                     }
                 }));
                 link.flush();
-                receive(link, files);
+                receive(link, files, symbol);
             }
         } finally {
             holders.remove(symbol, new Holder(socket, hello.term()));
@@ -287,7 +308,7 @@ public final class ReplicaServer implements Closeable {
         }
     }
 
-    private static void receive(ReplicationLink link, ReplicaFiles files) throws IOException {
+    private void receive(ReplicationLink link, ReplicaFiles files, String symbol) throws IOException {
         while (true) {
             ReplicationLink.Message message = link.receive();
             DataInputStream in = message.reader();
@@ -307,6 +328,7 @@ public final class ReplicaServer implements Closeable {
                 files.append(file, ByteBuffer.wrap(bytes));
             } else if (message.type() == Replication.SYNC) {
                 files.force();
+                confirmed.merge(symbol, files.length(0), Math::max);
                 link.send(Replication.ACK, ReplicationLink.body(out -> {
                     for (int f = 0; f < Replication.FILES.length; f++) {
                         out.writeLong(files.length(f));
@@ -317,6 +339,69 @@ public final class ReplicaServer implements Closeable {
                 link.refuse("unexpected message " + message.type());
                 return;
             }
+        }
+    }
+
+    /**
+     * Serves an instrument's snapshot channel (RS-018): only for a primary at the term its command connection took up,
+     * after it, and one connection at a time; a newer one, at that term, replaces the one held.
+     */
+    private void serveSnapshots(Socket socket, ReplicationLink link, String symbol, long term, Path directory)
+            throws IOException {
+        if (!Files.isRegularFile(directory.resolve(JournaledEngine.COMMANDS_FILE))) {
+            link.refuse("no command journal of " + symbol + " here: its commands connect first");
+            return;
+        }
+        String fenced = snapshotFence(directory, term);
+        if (fenced != null) {
+            link.refuse(fenced);
+            return;
+        }
+        Holder holder = new Holder(socket, term);
+        Holder previous = snapshotHolders.put(symbol, holder);
+        if (previous != null) {
+            previous.socket().close();
+        }
+        java.util.concurrent.locks.ReentrantLock lock = snapshotLocks.computeIfAbsent(symbol,
+                s -> new java.util.concurrent.locks.ReentrantLock());
+        try {
+            if (!lock.tryLock(5, TimeUnit.SECONDS)) {
+                snapshotHolders.remove(symbol, holder);
+                link.refuse("the snapshots of " + symbol + " are being replicated by another connection");
+                return;
+            }
+        } catch (InterruptedException e) {
+            snapshotHolders.remove(symbol, holder);
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+        try (ReplicaSnapshots snapshots = new ReplicaSnapshots(directory,
+                () -> confirmed.getOrDefault(symbol, 0L), () -> {
+                    try {
+                        return snapshotFence(directory, term);
+                    } catch (IOException e) {
+                        return "the term cannot be read: " + e.getMessage();
+                    }
+                })) {
+            snapshots.welcome(link, term);
+            snapshots.serve(link);
+        } finally {
+            snapshotHolders.remove(symbol, holder);
+            lock.unlock();
+        }
+    }
+
+    /** Why a primary of this term may not send snapshots, or null: its term must be the one its commands took up. */
+    private String snapshotFence(Path directory, long term) throws IOException {
+        synchronized (terms) {
+            long standbyTerm = Math.max(Replication.term(root), Replication.term(directory));
+            if (term < standbyTerm) {
+                return "fenced: the standby is at term " + standbyTerm + ", the primary at " + term + " (RS-016)";
+            }
+            if (term > Replication.term(directory)) {
+                return "snapshots at term " + term + " before the commands: its commands connect first";
+            }
+            return null;
         }
     }
 
