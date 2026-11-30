@@ -54,10 +54,23 @@ standards.
 | `WASH_TRADE` | A trade has the same member as buyer and seller (per day, instrument and member). FIX members' orders cannot meet their own (self-trade prevention, SP-001); a REST order has no group, so this catches what prevention does not | Trades, lots, the orders involved |
 | `SPOOFING` | A member's order is large (at least 5 times the day's median order size in the instrument). The member cancels it within 60 s of entering it, with at most 10% of it traded, and meanwhile the member traded on the other side, as taker or maker. This is the pattern of spoofing and layering: size shown to move the price, never meant to trade | The order, its side, size and price, entry and cancel times, the trades on the other side |
 | `EXCESSIVE_CANCELLATION` | A member cancels at least 90% of the orders it entered in the day, with at least 50 orders | Orders and cancels |
+| `MARKING_THE_CLOSE` | In the 300 s before a close, the last price moved at least 5 ticks from the last price before them, and a member's aggressive trades that way (as taker, outside an uncross, not with itself) are at least half of the lots traded in those 300 s and at least half of its aggressive lots that way in the day: buying or selling at the close to set the closing price (MAR art. 12(2)(b)). A close is an end of continuous trading (`PHASE_CHANGED` out of `CONTINUOUS`, into the closing call or the close) that continuous trading does not resume after the same day: an interruption followed by a return to `CONTINUOUS`, such as a volatility call, is not one. If continuous trading did not end at or after the day's last continuous trade, that trade's time is the close (`end of day`), whatever records come after it. The window's trades, lots and prices are continuous trades only: an interruption's uncross is in none of them | The close and its kind, the price before and at the close, the move in ticks, the member's lots, the window's, its aggressive lots of the day, whether its trade set the close, its orders and traders |
+| `MOMENTUM_IGNITION` | A member's aggressive orders on one side, at least 3 within 10 s, moved the price at least 5 ticks their way from the trade before them; then, within 60 s of the burst's last trade, the member traded at least half as many lots the other way, as taker or maker, at an average price better than the burst's: a move started to draw others in, then traded into (MAR art. 12(2)(c), Delegated Regulation 2016/522 Annex II). A burst starts at a member's aggressive trade and holds its aggressive trades that way within 10 s of it, up to its first trade the other way (as taker or maker); the longest first part of it that meets every threshold raises the alert, at most one per burst, and the next burst starts after the burst's last trade: a later order in the 10 s does not hide one | The burst's side, start and end, orders, lots and average price, the price before and after it, the move, the trades back, their lots, average price and last time, the burst's traders |
+
+Every threshold is a field of `surveillance.Thresholds` (`close_window_seconds`, `close_min_move_ticks`,
+`close_min_share`, `close_min_day_share`; `ignition_window_seconds`, `ignition_min_orders`, `ignition_min_move_ticks`,
+`ignition_reversal_seconds`, `ignition_min_unwind_share`); a value at its threshold raises the alert. Prices are
+compared in ticks, from the order records' `price_ticks`. Aggression is the taker's side of a `TRADE`: the trades of
+an uncross (after an `AUCTION_PRICE`, before the next `PHASE_CHANGED`) have a taker by convention only (AU-002) and
+count for neither detector's aggression, and a trade with itself is a wash trade, not aggression nor trading back.
+The trading-pattern alerts name the traders (`trader_id`) whose orders raised them.
 
 Cancels by the venue (expiry, the kill switch, IOC remainders) are not the member's, and are not counted; a mass cancel by the member is (RK-006). The
 detectors read the order records only, so they see no orders of other venues: cross-venue and cross-product
-manipulation is outside what one venue can detect alone.
+manipulation is outside what one venue can detect alone. Marking the close reads the last continuous price: orders
+entered in a closing call to move its uncross price are not judged. Momentum ignition sees trades only: a burst
+of orders that moved the price without trading, or a member drawing others in through a second member, is not
+detected. Both are computed after the day, not in real time.
 
 ## Limits
 

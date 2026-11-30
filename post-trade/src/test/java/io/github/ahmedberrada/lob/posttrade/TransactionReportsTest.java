@@ -25,7 +25,7 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-/** RTS 22 transaction reports from the journals and the venue's reference data (TR-001 to TR-005). */
+/** RTS 22 transaction reports from the journals and the venue's reference data, their cancellation and correction (TR-001 to TR-007). */
 class TransactionReportsTest {
 
     static final String VENUE = "5299000VENUE0000LB98";
@@ -33,6 +33,8 @@ class TransactionReportsTest {
     static final String MEMBER2 = "5299000MEMBER2BBBB58";
     static final String CCP = "5299000CCPCLEAR00069";
     static final String APPLE = "US0378331005";
+    /** Member 1's LEI as corrected after its reports were sent. */
+    static final String MEMBER1_FIXED = "5299000MEMBER1FIXD69";
 
     /** Long codes of the traders (TR-005): personal data, which no message may carry. */
     static final String JEAN = "FR19800913JEAN#DUPON";
@@ -226,7 +228,7 @@ class TransactionReportsTest {
         Path data = reporting();
         assertThat(run("trades", directory.toString(), "--tick-size", "0.01", "--fees", "maker=0,taker=0,auction=0",
                 "--reporting", data.toString())).as("never the reports in place of the trade file").isEqualTo(2);
-        assertThat(err).contains("--reporting is for transactions only");
+        assertThat(err).contains("--reporting is for transactions, cancellations and corrections only");
         assertThat(run("transactions", directory.toString(), "--tick-size", "0.01", "--reporting", data.toString(),
                 "--fees", "maker=0,taker=0,auction=0")).isEqualTo(2);
         assertThat(run("transactions", directory.toString(), "--reporting", data.toString())).isEqualTo(2);
@@ -399,5 +401,225 @@ class TransactionReportsTest {
     void aTradersDescriptionNeverCarriesItsCode() {
         assertThat(ReportingData.Trader.person(JEAN, "CONCAT", "FR", true)).hasToString("Trader[person, CONCAT, FR]");
         assertThat(ReportingData.Trader.algo(VWAP, false)).hasToString("Trader[algorithm]");
+    }
+    private Path references(String... lines) throws IOException {
+        return Files.write(directory.resolve("references-" + List.of(lines).hashCode() + ".txt"), List.of(lines));
+    }
+
+    private int cancel(Path journals, Path reporting, Path references, String... more) {
+        List<String> args = new ArrayList<>(List.of("cancellations", journals.toString(), "--tick-size", "0.01",
+                "--reporting", reporting.toString(), "--references", references.toString()));
+        args.addAll(List.of(more));
+        return run(args.toArray(String[]::new));
+    }
+
+    private int correct(Path journals, Path reporting, Path references, String... more) {
+        List<String> args = new ArrayList<>(List.of("corrections", journals.toString(), "--tick-size", "0.01",
+                "--reporting", reporting.toString(), "--references", references.toString()));
+        args.addAll(List.of(more));
+        return run(args.toArray(String[]::new));
+    }
+
+    private static List<String> statuses(Document document) {
+        List<String> statuses = new ArrayList<>();
+        NodeList txs = document.getDocumentElement().getElementsByTagNameNS(TransactionReports.NAMESPACE, "Tx");
+        for (int i = 0; i < txs.getLength(); i++) {
+            Element tx = (Element) txs.item(i);
+            Element status = (Element) tx.getElementsByTagNameNS(TransactionReports.NAMESPACE, "*").item(0);
+            if (status.getLocalName().equals("New") || status.getLocalName().equals("Cxl")) {
+                statuses.add(status.getLocalName() + " " + text(status, "TxId") + " " + text(status, "ExctgPty"));
+            }
+        }
+        return statuses;
+    }
+
+    @Test
+    @Rulebook({"TR-006", "TR-004"})
+    void aReportSentIsCancelledByItsReferenceAndExecutingEntityInTheOrderOfTheTrades() throws Exception {
+        Path data = reporting();
+        Path list = references("# sent on 2026-11-26, wrong price reported", "PTX0000000000000000009B", "",
+                "  PTX0000000000000000004S  ");
+        assertThat(cancel(directory, data, list)).isZero();
+        assertThat(out).isEqualTo("""
+                <?xml version="1.0" encoding="UTF-8"?>
+                <Document xmlns="urn:iso:std:iso:20022:tech:xsd:auth.016.001.01">
+                  <FinInstrmRptgTxRpt>
+                    <Tx>
+                      <Cxl>
+                        <TxId>PTX0000000000000000004S</TxId>
+                        <ExctgPty>5299000MEMBER1AAAA33</ExctgPty>
+                        <SubmitgPty>5299000VENUE0000LB98</SubmitgPty>
+                      </Cxl>
+                    </Tx>
+                    <Tx>
+                      <Cxl>
+                        <TxId>PTX0000000000000000009B</TxId>
+                        <ExctgPty>5299000MEMBER2BBBB58</ExctgPty>
+                        <SubmitgPty>5299000VENUE0000LB98</SubmitgPty>
+                      </Cxl>
+                    </Tx>
+                  </FinInstrmRptgTxRpt>
+                </Document>
+                """);
+        assertThat(parse(out).getDocumentElement().getNamespaceURI()).isEqualTo(TransactionReports.NAMESPACE);
+        assertThat(err).isEqualTo("note: 2 report(s) cancelled\n");
+        String first = out;
+        assertThat(cancel(directory, data, references("PTX0000000000000000004S", "PTX0000000000000000009B")))
+                .isZero();
+        assertThat(out).as("the order of the trades, not of the list: the same bytes").isEqualTo(first);
+        assertThat(cancel(directory, data, list)).isZero();
+        assertThat(out).isEqualTo(first);
+    }
+
+    @Test
+    @Rulebook("TR-006")
+    void aByteOrderMarkBeforeTheFirstReferenceIsNotPartOfIt() throws Exception {
+        Path list = Files.writeString(directory.resolve("references-bom.txt"),
+                "\uFEFFPTX0000000000000000004S\nPTX0000000000000000009B\n", StandardCharsets.UTF_8);
+        assertThat(cancel(directory, reporting(), list)).isZero();
+        assertThat(statuses(parse(out))).containsExactly("Cxl PTX0000000000000000004S " + MEMBER1,
+                "Cxl PTX0000000000000000009B " + MEMBER2);
+        Path later = Files.writeString(directory.resolve("references-bom-later.txt"),
+                "PTX0000000000000000009B\n\uFEFFPTX0000000000000000004S\n", StandardCharsets.UTF_8);
+        assertThat(cancel(directory, reporting(), later)).as("only before the first line").isEqualTo(1);
+        assertThat(err).contains("references line 2: this line is not");
+    }
+
+    @Test
+    @Rulebook("TR-006")
+    void aReferenceThatNamesNoReportSentRefusesTheWholeDocument() throws Exception {
+        Path data = reporting();
+        String[][] cases = {
+                {"PTX0000000000000000004B", "references line 2: PTX0000000000000000004B is not the transaction "
+                        + "reference number of a report", "member 2 is an investment firm: the venue sent nothing"},
+                {"PTX0000000000000000005S", "line 2: PTX0000000000000000005S is not", "no trade 5"},
+                {"AAPL0000000000000000004S", "references line 2: this line is not", "another instrument"},
+                {"PTX0000000000000000004", "references line 2: this line is not", "a trade, not a side"},
+                {"ptx0000000000000000004s", "references line 2: this line is not", "small letters"},
+                {"PTX0000000000000000009S", "references line 2: PTX0000000000000000009S is already listed on line 1",
+                        "listed twice"}};
+        for (String[] c : cases) {
+            String head = c[2].equals("listed twice") ? "PTX0000000000000000009S" : "PTX0000000000000000009B";
+            assertThat(cancel(directory, data, references(head, c[0]))).as(c[2]).isEqualTo(1);
+            assertThat(out).isEmpty();
+            assertThat(err).as(c[2]).contains(c[1]);
+        }
+        assertThat(cancel(directory, data, references("# nothing yet", ""))).isEqualTo(1);
+        assertThat(err).contains("the references list no transaction reference number (TR-006)");
+        assertThat(cancel(directory, data, directory.resolve("absent.txt"))).isEqualTo(1);
+        assertThat(err).contains("error: references:");
+        assertThat(cancel(directory, reporting("instrument.symbol=AAPL"), references("PTX0000000000000000004S")))
+                .isEqualTo(1);
+        assertThat(err).contains("describe AAPL, the journal is PTX's");
+    }
+
+    @Test
+    @Rulebook({"TR-006", "TR-005"})
+    void aListedLineThatIsNotAReferenceIsNeverRepeated() throws Exception {
+        Path journals = writeTraders();
+        for (String code : List.of(JEAN, HANS, LUCA)) {
+            assertThat(cancel(journals, traders(), references(code))).isEqualTo(1);
+            assertThat(out).isEmpty();
+            assertThat(err).contains("references line 1: this line is not").doesNotContain(code);
+        }
+        assertThat(cancel(journals, traders(), references("PTX0000000000000000004S"))).isZero();
+        assertThat(out).as("a cancellation carries no trader").doesNotContain(JEAN, HANS, LUCA, VWAP, "Prsn");
+        assertThat(err).doesNotContain(JEAN, HANS, LUCA);
+    }
+
+    @Test
+    @Rulebook({"TR-007", "TR-004"})
+    void aCorrectedReportIsCancelledAsSentThenReportedAnewUnderTheSameReference() throws Exception {
+        Path submitted = reporting();
+        Path fixed = reporting("member.1.lei=" + MEMBER1_FIXED);
+        Path list = references("PTX0000000000000000009S", "PTX0000000000000000004S");
+        assertThat(correct(directory, fixed, list, "--submitted", submitted.toString())).isZero();
+        Document document = parse(out);
+        assertThat(statuses(document)).containsExactly(
+                "Cxl PTX0000000000000000004S " + MEMBER1, "New PTX0000000000000000004S " + MEMBER1_FIXED,
+                "Cxl PTX0000000000000000009S " + MEMBER1, "New PTX0000000000000000009S " + MEMBER1_FIXED);
+        Element anew = (Element) document.getElementsByTagNameNS(TransactionReports.NAMESPACE, "New").item(0);
+        assertThat(text(anew, "Sellr/LEI")).isEqualTo(MEMBER1_FIXED);
+        assertThat(text(anew, "TradPlcMtchgId")).isEqualTo("PTX0000000000000000004");
+        assertThat(err).contains("note: 2 report(s) cancelled, 2 reported anew from the corrected reference data")
+                .contains("trading capacity");
+        String first = out;
+        assertThat(correct(directory, fixed, list, "--submitted", submitted.toString())).isZero();
+        assertThat(out).isEqualTo(first);
+
+        assertThat(correct(directory, fixed, references("PTX0000000000000000004S"))).as("without --submitted, "
+                + "the corrected data are taken as sent: the fixed LEI never was").isZero();
+        assertThat(statuses(parse(out))).containsExactly("Cxl PTX0000000000000000004S " + MEMBER1_FIXED,
+                "New PTX0000000000000000004S " + MEMBER1_FIXED);
+        assertThat(correct(directory, fixed, references("PTX0000000000000000004S"), "--submitted",
+                reporting("instrument.symbol=AAPL").toString())).isEqualTo(1);
+        assertThat(err).contains("describe AAPL, the journal is PTX's");
+    }
+
+    @Test
+    @Rulebook("TR-007")
+    void aMemberNowMarkedAnInvestmentFirmIsOnlyCancelled() throws Exception {
+        assertThat(correct(directory, reporting("member.1.investment-firm=true"),
+                references("PTX0000000000000000004S"), "--submitted", reporting().toString())).isZero();
+        assertThat(statuses(parse(out))).containsExactly("Cxl PTX0000000000000000004S " + MEMBER1);
+        assertThat(err).isEqualTo("note: 1 report(s) cancelled, 0 reported anew from the corrected reference data "
+                + "(TR-007)\n");
+    }
+
+    @Test
+    @Rulebook({"TR-007", "TR-005"})
+    void correctedTraderDataGiveTheCorrectedReportAndNoCodeInAMessage() throws Exception {
+        Path journals = writeTraders();
+        List<String> before = TRADERS.stream().filter(line -> !line.startsWith("member.4.trader.1.")).toList();
+        List<String> withAlgo = new ArrayList<>(before);
+        withAlgo.add("member.4.trader.1.algo=" + VWAP);
+        Path submitted = reporting(withAlgo.toArray(String[]::new));
+        Path list = references("PTX0000000000000000008B", "PTX0000000000000000004S");
+        assertThat(correct(journals, traders(), list, "--submitted", submitted.toString())).isZero();
+        assertThat(out).isEqualTo(golden("rts22-corrections.xml"));
+        assertThat(err).doesNotContain(JEAN, HANS, LUCA);
+
+        List<String> broken = new ArrayList<>(before);
+        broken.add("member.4.trader.1.person=" + HANS);
+        assertThat(correct(journals, reporting(broken.toArray(String[]::new)), list, "--submitted",
+                submitted.toString())).as("the corrected data are checked as for a new report").isEqualTo(1);
+        assertThat(out).isEmpty();
+        assertThat(err).contains("member.4.trader.1.scheme is missing").doesNotContain(HANS);
+    }
+
+    @Test
+    @Rulebook({"TR-007", "TR-003"})
+    void whatTheCorrectionsLeaveOutIsOfTheListedReportsOnly() throws Exception {
+        Path journals = writeTraders();
+        assertThat(correct(journals, traders(), references("PTX0000000000000000004S"))).isZero();
+        assertThat(err).as("trader 7 decided and executed: the other sides' traders are not corrected")
+                .contains("note: 1 report(s) cancelled, 1 reported anew", "trading capacity")
+                .doesNotContain(TransactionReports.NOT_HELD_EXECUTION, TransactionReports.NOT_HELD_DECISION);
+        assertThat(correct(journals, traders(), references("PTX0000000000000000004S", "PTX0000000000000000006B")))
+                .isZero();
+        assertThat(err).as("member 3 entered its order itself, trader 0")
+                .contains(TransactionReports.NOT_HELD_EXECUTION, TransactionReports.NOT_HELD_DECISION);
+    }
+
+    @Test
+    void theCancellingModesTakeOnlyTheirOwnOptions() throws Exception {
+        Path data = reporting();
+        Path list = references("PTX0000000000000000004S");
+        assertThat(run("transactions", directory.toString(), "--tick-size", "0.01", "--reporting", data.toString(),
+                "--references", list.toString())).isEqualTo(2);
+        assertThat(err).contains("--references is for cancellations and corrections only");
+        assertThat(run("cancellations", directory.toString(), "--tick-size", "0.01", "--reporting",
+                data.toString())).isEqualTo(2);
+        assertThat(err).contains("cancellations needs --references");
+        assertThat(run("corrections", directory.toString(), "--tick-size", "0.01", "--references",
+                list.toString())).isEqualTo(2);
+        assertThat(err).contains("corrections needs --reporting");
+        assertThat(cancel(directory, data, list, "--submitted", data.toString())).isEqualTo(2);
+        assertThat(err).contains("--submitted is for corrections only");
+        assertThat(cancel(directory, data, list, "--fees", "maker=0,taker=0,auction=0")).isEqualTo(2);
+        assertThat(err).contains("--fees and --currency-scale are not for cancellations");
+        assertThat(correct(directory, data, list, "--submitted", directory.resolve("absent").toString()))
+                .isEqualTo(1);
+        assertThat(err).contains("error: reporting data:");
     }
 }
