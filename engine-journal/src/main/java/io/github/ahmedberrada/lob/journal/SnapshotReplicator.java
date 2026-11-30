@@ -228,13 +228,15 @@ final class SnapshotReplicator implements AutoCloseable {
      * tail was lost here and written again) is reset, with the standby's snapshots, and sent again whole.
      */
     private void open() throws IOException {
-        Socket socket = ReplicationClient.dial(target, s -> connecting = s);
+        Socket socket = ReplicationClient.dial(target, s -> {
+            connecting = s;
+            if (closed) {
+                disconnect();                       // closed meanwhile: connecting fails at once
+            }
+        });
         ReplicationLink opened = ReplicationLink.asPrimary(socket, target.secret(), Replication.SNAPSHOTS, symbol,
                 term);
         link = opened;
-        if (closed) {
-            throw new IOException("closed");
-        }
         ReplicationLink.Message welcome = opened.receive();
         if (welcome.type() != Replication.WELCOME) {
             throw new IOException("replication protocol: expected a welcome, got " + welcome.type());
