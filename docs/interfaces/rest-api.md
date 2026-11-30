@@ -218,8 +218,8 @@ suspension too (RK-010). Restricted instruments, the credit limit and the thrott
 |---|---|
 | `GET /api/v1/members/{memberId}/traders/{traderId}` | The trader's state in every instrument: `suspended`, `netPosition` and each limit (`0` means none) |
 | `PUT /api/v1/members/{memberId}/traders/{traderId}/limits` | Sets the trader's own limits in every instrument (RK-009), the body as for a member's. Returns the trader's state |
-| `PUT /api/v1/members/{memberId}/traders/{traderId}/suspension` | The trader's kill switch (RK-012): suspends it and cancels its open orders in every instrument. Returns `{"memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`. `409 INVALID_TRADER` if already suspended |
-| `DELETE /api/v1/members/{memberId}/traders/{traderId}/suspension` | Lifts the trader's suspension. `409 INVALID_TRADER` if it is not suspended |
+| `PUT /api/v1/members/{memberId}/traders/{traderId}/suspension` | The trader's kill switch (RK-012): suspends it and cancels its open orders in every instrument. Returns `{"memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`. An instrument where the trader is already suspended counts as done, with no order cancelled there, so the request can be repeated until the trader is suspended everywhere: `200` with `cancelledOrders` `0` if it already was. `409` for any other refusal |
+| `DELETE /api/v1/members/{memberId}/traders/{traderId}/suspension` | Lifts the trader's suspension in every instrument. An instrument where it is not suspended counts as done: `200` if it was suspended nowhere. `409` for any other refusal |
 
 All four need `ADMIN`, and a trader not configured under the member is a `404`. Traders' limits can also be
 configured (`lob.members[i].traders[j].limits`); they are applied when the venue starts, like members'.
@@ -253,7 +253,7 @@ peak only (IC-002).
 |---|---|---|
 | `400` | Malformed JSON, missing or unknown field, fractional quantity, price, `postOnly` or `displayQuantity` on a market order, depth out of range | — |
 | `404` | Unknown symbol (OE-001) | `UNKNOWN_INSTRUMENT` |
-| `409` | Phase change to the current phase (TP-002); suspending a suspended member or resuming one that is not (RK-004, RK-005); the same for a trader (RK-012) | `INVALID_PHASE_TRANSITION`, `INVALID_MEMBER`, `INVALID_TRADER` |
+| `409` | Phase change to the current phase (TP-002); suspending a suspended member or resuming one that is not (RK-004, RK-005); a trader command the engine refuses for another reason than the trader's being already in the state asked (RK-012) | `INVALID_PHASE_TRANSITION`, `INVALID_MEMBER`, `INVALID_TRADER` |
 | `404` | A trader not configured under the member, on the trader endpoints (AC-016) | — |
 | `404` | Cancel or replace of an order that is not resting (CT-008, OT-005) | `UNKNOWN_ORDER` |
 | `422` | Off-tick price (OE-002) | `OFF_TICK_PRICE` |
