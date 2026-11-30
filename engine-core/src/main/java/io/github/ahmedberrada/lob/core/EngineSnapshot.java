@@ -15,12 +15,13 @@ import java.util.Objects;
  * @param phase        trading phase (AU-006)
  * @param members      members with limits, a suspension or a position, in order of member ID (MB-004)
  * @param referencePriceTicks the volatility reference price, or 0 before the first trade (VI-001, VI-006)
+ * @param traders      traders with limits, a suspension or a position, in order of member then trader ID (MB-008)
  */
 public record EngineSnapshot(
         Instrument instrument, long nextOrderId, long nextSequence, List<RestingOrder> restingOrders,
         long lastTradePriceTicks, List<ParkedStop> parkedStops,
         TradingPhase phase, long referencePriceTicks,
-        List<MemberState> members) {
+        List<MemberState> members, List<TraderState> traders) {
 
     public EngineSnapshot {
         Objects.requireNonNull(instrument, "instrument");
@@ -28,6 +29,15 @@ public record EngineSnapshot(
         restingOrders = List.copyOf(restingOrders);
         parkedStops = List.copyOf(parkedStops);
         members = List.copyOf(members);
+        traders = List.copyOf(traders);
+    }
+
+    /** A state without traders. */
+    public EngineSnapshot(Instrument instrument, long nextOrderId, long nextSequence,
+            List<RestingOrder> restingOrders, long lastTradePriceTicks, List<ParkedStop> parkedStops,
+            TradingPhase phase, long referencePriceTicks, List<MemberState> members) {
+        this(instrument, nextOrderId, nextSequence, restingOrders, lastTradePriceTicks, parkedStops, phase,
+                referencePriceTicks, members, List.of());
     }
 
     /** A continuous-trading state. */

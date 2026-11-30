@@ -11,6 +11,8 @@ Terms used below:
   who a command is processed for when none is named.
 - **Net position**: for a member, the lots it bought minus the lots it sold in this instrument.
 - **Open orders**: a member's resting orders and parked stop orders.
+- **Trader ID**: a non-negative number naming a trader (a desk or a person) within a member. `0` is the member
+  itself.
 
 ## Members
 
@@ -124,3 +126,31 @@ which only orders that fit again are accepted, when prices move after the check:
 Nothing already in the market is cancelled. Buys and sells count alike, including an order that would close a
 position. A replace counts its new price and quantity in full until its instrument reports; a member at its limit
 reduces an order by cancelling it.
+
+A member's traders share its credit limit: what each of them has at stake counts as the member's.
+
+## Traders
+
+**MB-005: Traders.** A member may have traders, each a positive trader ID unique within the member.
+`process(command, member, trader)` processes a command on behalf of a trader of a member; `process(command, member)`
+is `process(command, member, 0)`, and trader `0` is the member itself. A negative trader ID, or a trader other than
+`0` for member `0`, is not accepted (the call throws). Everything that applies to a member applies to all its traders:
+its limits and checks (RK-002), its suspension (RK-004), its position (RK-003) and its credit limit (RK-008).
+
+**MB-006: Attribution to traders.** A resting order and a parked stop order keep the trader that entered them,
+through replaces and releases. `TradeExecuted` carries `takerTraderId` and `makerTraderId`, and `MassCancelled` the
+trader it was processed for.
+
+**MB-007: Ownership between traders.** A cancel or a replace made by a trader other than `0` of an order that
+belongs to another trader, of its member or not, is refused as if the order did not exist (`UNKNOWN_ORDER`).
+Trader `0` may cancel and replace all its member's orders, and member `0` any order (MB-003).
+
+**MB-008: Trader state.** Traders' limits, suspensions and net positions are part of the engine's state; a snapshot
+restores them (RS-010), listed by member then trader ID, and lists only traders that have one of them.
+
+**RK-011: Trader position.** On every trade the engine also adds the quantity to the net position of the buyer's
+trader and subtracts it from the seller's, for traders other than `0`. A trader's net position is used only for its
+own limits. A trade between two traders of one member moves both traders' positions and not the member's (RK-003).
+
+**RK-013: Trader mass cancel.** `MassCancel(side)` processed for a trader other than `0` cancels only that trader's
+open orders (RK-006), and `MassCancelled` names the trader. Processed for trader `0`, it cancels all the member's.

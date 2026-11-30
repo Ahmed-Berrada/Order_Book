@@ -29,6 +29,15 @@ class MatchingEnginePropertyTest {
         return (step * 7 + step / 3) % 4;
     }
 
+    /** The trader of that member: the member itself or one of two traders (MB-005); always 0 for the operator. */
+    private static long trader(int step) {
+        return member(step) == 0 ? 0 : (step * 5 + step / 4) % 3;
+    }
+
+    private static List<Event> process(MatchingEngine engine, Command command, int step) {
+        return engine.process(command, member(step), trader(step));
+    }
+
     @Provide
     Arbitrary<List<Command>> commands() {
         Arbitrary<Side> side = Arbitraries.of(Side.class);
@@ -93,18 +102,22 @@ class MatchingEnginePropertyTest {
             "SP-008", "TP-001", "TP-002", "TP-003", "TP-004", "TP-005", "TP-006", "TP-007", "TP-008",
             "AU-001", "AU-002", "AU-004", "AU-005", "TK-001", "TK-002", "TK-003", "DY-001", "DY-002",
             "VI-001", "VI-002", "VI-003", "VI-004", "VI-005", "MB-001", "MB-002", "MB-003", "RK-001", "RK-002",
-            "RK-003", "RK-004", "RK-005", "RK-006"})
+            "RK-003", "RK-004", "RK-005", "RK-006", "MB-005", "MB-006", "MB-007", "RK-011", "RK-013"})
     void producesExactlyTheSameEventsAsTheReferenceModel(@ForAll("commands") List<Command> commands) {
         MatchingEngine engine = new MatchingEngine(INSTRUMENT);
         ReferenceEngine reference = new ReferenceEngine(INSTRUMENT);
 
         for (int step = 0; step < commands.size(); step++) {
             Command command = commands.get(step);
-            assertThat(engine.process(command, member(step))).as("events for %s", command)
-                    .isEqualTo(reference.process(command, member(step)));
+            assertThat(process(engine, command, step)).as("events for %s", command)
+                    .isEqualTo(reference.process(command, member(step), trader(step)));
             for (long member = 0; member < 4; member++) {
                 assertThat(engine.netPosition(member)).as("position of %d", member)
                         .isEqualTo(reference.netPosition(member));
+                for (long trader = 1; trader < 3; trader++) {
+                    assertThat(engine.traderNetPosition(member, trader)).as("position of %d/%d", member, trader)
+                            .isEqualTo(reference.traderNetPosition(member, trader));
+                }
             }
         }
     }
@@ -116,7 +129,7 @@ class MatchingEnginePropertyTest {
 
         for (int step = 0; step < commands.size(); step++) {
             Command command = commands.get(step);
-            engine.process(command, member(step));
+            process(engine, command, step);
             OrderBook book = engine.book();
             if (engine.phase() != TradingPhase.CALL && book.bestBid().isPresent() && book.bestAsk().isPresent()) {
                 assertThat(book.bestBid().getAsLong()).isLessThan(book.bestAsk().getAsLong());
@@ -150,7 +163,7 @@ class MatchingEnginePropertyTest {
 
         for (int step = 0; step < commands.size(); step++) {
             Command command = commands.get(step);
-            for (Event event : engine.process(command, member(step))) {
+            for (Event event : process(engine, command, step)) {
                 switch (event) {
                     case OrderAccepted e -> accepted.put(e.orderId(), quantityOf(command));
                     case TradeExecuted e -> {
@@ -206,7 +219,7 @@ class MatchingEnginePropertyTest {
 
         for (int step = 0; step < commands.size(); step++) {
             Command command = commands.get(step);
-            List<Event> events = engine.process(command, member(step));
+            List<Event> events = process(engine, command, step);
             for (Event event : events) {
                 assertThat(event.sequence()).isEqualTo(expectedSequence++);
             }
@@ -230,29 +243,29 @@ class MatchingEnginePropertyTest {
         List<Event> firstRun = new java.util.ArrayList<>();
         List<Event> secondRun = new java.util.ArrayList<>();
         for (int step = 0; step < commands.size(); step++) {
-            firstRun.addAll(first.process(commands.get(step), member(step)));
-            secondRun.addAll(second.process(commands.get(step), member(step)));
+            firstRun.addAll(process(first, commands.get(step), step));
+            secondRun.addAll(process(second, commands.get(step), step));
         }
 
         assertThat(secondRun).isEqualTo(firstRun);
     }
 
     @Property
-    @Rulebook({"RS-010", "RS-005", "SP-009", "AU-006", "DY-003", "VI-006", "MB-004"})
+    @Rulebook({"RS-010", "RS-005", "SP-009", "AU-006", "DY-003", "VI-006", "MB-004", "MB-008"})
     void restoringASnapshotAtAnyPointChangesNothing(
             @ForAll("commands") List<Command> commands, @ForAll @IntRange(max = 150) int split) {
         int at = Math.min(split, commands.size());
         MatchingEngine uninterrupted = new MatchingEngine(INSTRUMENT);
         MatchingEngine beforeSnapshot = new MatchingEngine(INSTRUMENT);
         for (int step = 0; step < at; step++) {
-            uninterrupted.process(commands.get(step), member(step));
-            beforeSnapshot.process(commands.get(step), member(step));
+            process(uninterrupted, commands.get(step), step);
+            process(beforeSnapshot, commands.get(step), step);
         }
 
         MatchingEngine restored = MatchingEngine.restore(beforeSnapshot.snapshot());
         for (int step = at; step < commands.size(); step++) {
-            assertThat(restored.process(commands.get(step), member(step)))
-                    .isEqualTo(uninterrupted.process(commands.get(step), member(step)));
+            assertThat(process(restored, commands.get(step), step))
+                    .isEqualTo(process(uninterrupted, commands.get(step), step));
         }
         assertThat(restored.snapshot()).isEqualTo(uninterrupted.snapshot());
     }

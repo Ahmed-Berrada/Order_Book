@@ -20,6 +20,8 @@ final class Order {
     final SelfTradeInstruction selfTrade;
     final boolean day;
     final long memberId;
+    /** The trader of the member that entered it; 0 for the member itself (MB-005). */
+    final long traderId;
     long remainingQuantity;
     long displayed;
     /** Neighbours in the price level's queue, oldest first; {@code null} at the ends (O(1) removal). */
@@ -27,9 +29,10 @@ final class Order {
     Order next;
 
     Order(long orderId, Side side, long priceTicks, long remainingQuantity, boolean postOnly, long displayQuantity,
-            SelfTradeInstruction selfTrade, boolean day, long memberId) {
+            SelfTradeInstruction selfTrade, boolean day, long memberId, long traderId) {
         this.day = day;
         this.memberId = memberId;
+        this.traderId = traderId;
         this.orderId = orderId;
         this.side = side;
         this.priceTicks = priceTicks;
