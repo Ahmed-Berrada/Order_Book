@@ -124,13 +124,15 @@ class TradersApiTest {
                 .isLenientlyEqualTo("{\"reason\":\"TRADER_SUSPENDED\"}");
         assertThat(order("alice", null, null, 1)).as("the member is not suspended").hasStatus(HttpStatus.CREATED);
         assertThat(mvc.put().uri(TRADER_7 + "/suspension").header(HttpHeaders.AUTHORIZATION, basic("admin")))
-                .hasStatus(HttpStatus.CONFLICT).bodyJson().isLenientlyEqualTo("{\"reason\":\"INVALID_TRADER\"}");
+                .as("already suspended: done").hasStatusOk().bodyJson()
+                .isLenientlyEqualTo("{\"suspended\":true,\"cancelledOrders\":0}");
         assertThat(mvc.get().uri(TRADER_7).header(HttpHeaders.AUTHORIZATION, basic("admin"))).hasStatusOk()
                 .bodyJson().isLenientlyEqualTo("{\"instruments\":[{\"suspended\":true}]}");
         assertThat(mvc.delete().uri(TRADER_7 + "/suspension").header(HttpHeaders.AUTHORIZATION, basic("admin")))
                 .hasStatusOk().bodyJson().isLenientlyEqualTo("{\"suspended\":false,\"cancelledOrders\":0}");
         assertThat(mvc.delete().uri(TRADER_7 + "/suspension").header(HttpHeaders.AUTHORIZATION, basic("admin")))
-                .hasStatus(HttpStatus.CONFLICT);
+                .as("not suspended: done").hasStatusOk().bodyJson()
+                .isLenientlyEqualTo("{\"suspended\":false,\"cancelledOrders\":0}");
         assertThat(order("tom", null, null, 1)).hasStatus(HttpStatus.CREATED);
 
         for (String unknown : new String[] {"/api/v1/members/1/traders/9", "/api/v1/members/2/traders/7"}) {
