@@ -146,6 +146,35 @@ class SymbolWorkerTest {
     }
 
     @Test
+    @Rulebook("RS-018")
+    void aCatchUpSnapshotThatFailsIsLoggedWhileTheInstrumentIsQuiet(@TempDir Path standbyRoot) throws Exception {
+        try (JournaledEngine alone = JournaledEngine.open(directory, INSTRUMENT, new JournalOptions(
+                FsyncPolicy.EVERY_COMMAND, 1), clock)) {
+            alone.process(buy(100, 1));                                   // snapshot 1, before there was a standby
+        }
+        byte[] secret = "a replication secret of 32 bytes or more".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try (ReplicaServer standby = ReplicaServer.start(standbyRoot, "127.0.0.1", 0, secret)) {
+            Path blocked = Files.createDirectories(standbyRoot.resolve("WRK")
+                    .resolve("snapshot-00000000000000000001.snap.tmp"));
+            Files.write(blocked.resolve("in-the-way"), new byte[1]);         // the standby cannot store it
+            start(new JournalOptions(FsyncPolicy.EVERY_COMMAND, 1, null, new ReplicationTarget("127.0.0.1",
+                    standby.port(), secret, java.time.Duration.ofSeconds(2))), 10);
+            for (int wait = 0; log.isEmpty() && wait < 2_000; wait++) {     // no command: nothing is flushed
+                Thread.sleep(10);
+            }
+            assertThat(log).singleElement().satisfies(r -> {
+                assertThat(r.getLevel()).isEqualTo(Level.WARNING);
+                assertThat(r.getMessage()).isEqualTo("Instrument WRK: a snapshot did not reach the standby, which "
+                        + "keeps an older one (RS-018)");
+                assertThat(r.getThrown()).hasMessageStartingWith("snapshot 1 of WRK did not reach the standby");
+            });
+            assertThat(worker.isHalted()).isFalse();
+            worker.close();
+            worker = null;
+        }
+    }
+
+    @Test
     void booksAreCopiedOnTheInstrumentThread() throws IOException {
         start(NO_SNAPSHOTS, 10);
         worker.submit(buy(100, 5));
