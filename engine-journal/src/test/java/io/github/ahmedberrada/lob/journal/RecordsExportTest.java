@@ -93,6 +93,25 @@ class RecordsExportTest {
     }
 
     @Test
+    @Rulebook({"RS-001", "RK-009", "RK-012"})
+    void traderCommandsAreRecorded() throws IOException {
+        try (JournaledEngine engine = JournaledEngine.open(directory, CommandStream.INSTRUMENT,
+                new JournalOptions(FsyncPolicy.OS, 0), new ManualClock(1_759_910_400_000_000L))) {
+            engine.process(new io.github.ahmedberrada.lob.core.SetTraderLimits(7, 3, new MemberLimits(5, 0, 0, 0, 0)));
+            engine.process(new io.github.ahmedberrada.lob.core.SuspendTrader(7, 3));
+            engine.process(new io.github.ahmedberrada.lob.core.ResumeTrader(7, 3));
+            engine.process(new io.github.ahmedberrada.lob.core.ResumeTrader(7, 3));
+        }
+
+        assertThat(run(directory.toString())).isZero();
+
+        assertThat(lines()).anyMatch(l -> l.contains(",7,,TRADER_LIMITS_CHANGED,,,,,,,,\"MemberLimits[maxOrderQuantity=5,"))
+                .anyMatch(l -> l.contains(",7,,TRADER_SUSPENDED,,,,,0,,,"))
+                .anyMatch(l -> l.contains(",7,,TRADER_RESUMED,,,,,,,,"))
+                .anyMatch(l -> l.contains(",7,,TRADER_COMMAND_REJECTED,,,,,,,,INVALID_TRADER"));
+    }
+
+    @Test
     @Rulebook("RS-001")
     void marketOrdersAndAuctionsAreRecorded() throws IOException {
         try (JournaledEngine engine = JournaledEngine.open(directory, CommandStream.INSTRUMENT,

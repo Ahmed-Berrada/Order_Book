@@ -33,17 +33,24 @@ import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.ReplaceRejected;
 import io.github.ahmedberrada.lob.core.RestingOrder;
 import io.github.ahmedberrada.lob.core.ResumeMember;
+import io.github.ahmedberrada.lob.core.ResumeTrader;
 import io.github.ahmedberrada.lob.core.SelfTradeInstruction;
 import io.github.ahmedberrada.lob.core.SelfTradeMode;
 import io.github.ahmedberrada.lob.core.SetMemberLimits;
 import io.github.ahmedberrada.lob.core.SetPhase;
+import io.github.ahmedberrada.lob.core.SetTraderLimits;
 import io.github.ahmedberrada.lob.core.Side;
 import io.github.ahmedberrada.lob.core.StopOrder;
 import io.github.ahmedberrada.lob.core.StopTriggered;
 import io.github.ahmedberrada.lob.core.SuspendMember;
+import io.github.ahmedberrada.lob.core.SuspendTrader;
 import io.github.ahmedberrada.lob.core.TickBand;
 import io.github.ahmedberrada.lob.core.TimeInForce;
 import io.github.ahmedberrada.lob.core.TradeExecuted;
+import io.github.ahmedberrada.lob.core.TraderCommandRejected;
+import io.github.ahmedberrada.lob.core.TraderLimitsChanged;
+import io.github.ahmedberrada.lob.core.TraderResumed;
+import io.github.ahmedberrada.lob.core.TraderSuspended;
 import io.github.ahmedberrada.lob.core.TradingPhase;
 import io.github.ahmedberrada.lob.core.VolatilityInterruption;
 import java.io.ByteArrayInputStream;
@@ -216,6 +223,22 @@ final class Codec {
                     out.writeByte(10);
                     out.writeByte(massCancel.side() == null ? 0 : sideCode(massCancel.side()));
                 }
+                case SetTraderLimits set -> {
+                    out.writeByte(11);
+                    out.writeLong(set.memberId());
+                    out.writeLong(set.traderId());
+                    writeLimits(out, set.limits());
+                }
+                case SuspendTrader suspend -> {
+                    out.writeByte(12);
+                    out.writeLong(suspend.memberId());
+                    out.writeLong(suspend.traderId());
+                }
+                case ResumeTrader resume -> {
+                    out.writeByte(13);
+                    out.writeLong(resume.memberId());
+                    out.writeLong(resume.traderId());
+                }
             }
         });
     }
@@ -239,6 +262,9 @@ final class Codec {
                 case 8 -> new SuspendMember(in.readLong());
                 case 9 -> new ResumeMember(in.readLong());
                 case 10 -> new MassCancel(readOptionalSide(in));
+                case 11 -> new SetTraderLimits(in.readLong(), in.readLong(), readLimits(in));
+                case 12 -> new SuspendTrader(in.readLong(), in.readLong());
+                case 13 -> new ResumeTrader(in.readLong(), in.readLong());
                 default -> throw new JournalCorruptedException("unknown command type " + type);
             };
             if (memberId < 0) {
@@ -395,6 +421,33 @@ final class Codec {
                 out.writeLong(e.memberId());
                 out.writeByte(rejectCode(e.reason()));
             }
+            case TraderLimitsChanged e -> {
+                out.writeByte(22);
+                out.writeLong(e.sequence());
+                out.writeLong(e.memberId());
+                out.writeLong(e.traderId());
+                writeLimits(out, e.limits());
+            }
+            case TraderSuspended e -> {
+                out.writeByte(23);
+                out.writeLong(e.sequence());
+                out.writeLong(e.memberId());
+                out.writeLong(e.traderId());
+                out.writeLong(e.cancelledOrders());
+            }
+            case TraderResumed e -> {
+                out.writeByte(24);
+                out.writeLong(e.sequence());
+                out.writeLong(e.memberId());
+                out.writeLong(e.traderId());
+            }
+            case TraderCommandRejected e -> {
+                out.writeByte(25);
+                out.writeLong(e.sequence());
+                out.writeLong(e.memberId());
+                out.writeLong(e.traderId());
+                out.writeByte(rejectCode(e.reason()));
+            }
             case VolatilityInterruption e -> {
                 out.writeByte(15);
                 out.writeLong(e.sequence());
@@ -450,6 +503,10 @@ final class Codec {
             case 18 -> new MemberResumed(in.readLong(), in.readLong());
             case 19 -> new MemberCommandRejected(in.readLong(), in.readLong(), readRejectReason(in));
             case 20 -> new MassCancelled(in.readLong(), in.readLong(), readOptionalSide(in), in.readLong());
+            case 22 -> new TraderLimitsChanged(in.readLong(), in.readLong(), in.readLong(), readLimits(in));
+            case 23 -> new TraderSuspended(in.readLong(), in.readLong(), in.readLong(), in.readLong());
+            case 24 -> new TraderResumed(in.readLong(), in.readLong(), in.readLong());
+            case 25 -> new TraderCommandRejected(in.readLong(), in.readLong(), in.readLong(), readRejectReason(in));
             default -> throw new JournalCorruptedException("unknown event type " + type);
         };
     }
@@ -548,6 +605,19 @@ final class Codec {
         });
     }
 
+    /** The five limits of RK-001, as a trader's limits are written (RK-009). */
+    private static void writeLimits(DataOutputStream out, MemberLimits limits) throws IOException {
+        out.writeLong(limits.maxOrderQuantity());
+        out.writeLong(limits.maxOrderNotional());
+        out.writeLong(limits.priceCollarBps());
+        out.writeLong(limits.maxOpenOrders());
+        out.writeLong(limits.maxNetPosition());
+    }
+
+    private static MemberLimits readLimits(DataInputStream in) throws IOException {
+        return new MemberLimits(in.readLong(), in.readLong(), in.readLong(), in.readLong(), in.readLong());
+    }
+
     // ---- enumeration codes ------------------------------------------------------------------------
 
     private static int sideCode(Side side) {
@@ -619,6 +689,9 @@ final class Codec {
             case RISK_POSITION -> 20;
             case INVALID_MEMBER_LIMITS -> 21;
             case INVALID_MEMBER -> 22;
+            case TRADER_SUSPENDED -> 23;
+            case INVALID_TRADER_LIMITS -> 24;
+            case INVALID_TRADER -> 25;
         };
     }
 
@@ -647,6 +720,9 @@ final class Codec {
             case 20 -> RejectReason.RISK_POSITION;
             case 21 -> RejectReason.INVALID_MEMBER_LIMITS;
             case 22 -> RejectReason.INVALID_MEMBER;
+            case 23 -> RejectReason.TRADER_SUSPENDED;
+            case 24 -> RejectReason.INVALID_TRADER_LIMITS;
+            case 25 -> RejectReason.INVALID_TRADER;
             default -> throw new JournalCorruptedException("unknown reject reason " + code);
         };
     }
