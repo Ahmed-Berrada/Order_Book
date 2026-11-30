@@ -6,7 +6,7 @@ ISO 20022 `auth.016.001.01` document. `lob-post-trade transactions` drafts those
 journals and the venue's reference data: everything the venue holds, checked, with the fields only the member
 knows left out, some of which ESMA's schema requires. A draft becomes a report that can be sent once the member's
 data is added. This page says what they contain, and what they do not. Not legal advice;
-see [the regulatory mapping](regulatory-mapping.md) and the rules TR-001 to TR-004 in
+see [the regulatory mapping](regulatory-mapping.md) and the rules TR-001 to TR-005 in
 [post-trade](../rulebook/post-trade.md).
 
 ## Running it
@@ -30,10 +30,20 @@ instrument.currency=USD
 member.1.lei=5299000MEMBER1AAAA33
 member.2.lei=5299000MEMBER2BBBB58
 member.2.investment-firm=true           # reports itself: the venue writes nothing for it
+# member.1.trader.7.person=FR19800913JEAN#DUPON   # trader 7 of member 1 is a person (field 59) ...
+# member.1.trader.7.scheme=CONCAT       # ... under this scheme: CONCAT, NIDN or CCPT
+# member.1.trader.7.country=FR          # ... in a branch in this country (field 60)
+# member.1.trader.7.investment-decision=true      # ... who also takes the investment decision (fields 57, 58)
+# member.1.trader.8.algo=VWAP2          # trader 8 of member 1 is an algorithm
 ```
 
-The XML goes to standard output only once every identifier has been checked and the trades balance (TR-002,
-PT-008); exit code `1` otherwise, with the reason. Standard error lists the fields left out (TR-003).
+A trader other than `0` that trades for a member reported here needs its line: a person (`person`, `scheme`,
+`country`) or an algorithm (`algo`), exactly one; `investment-decision` is `false` unless given. Trader `0` is the
+member itself and has none (TR-005). Person codes are personal data: keep the file as such, and the tool's
+messages never repeat them.
+
+The XML goes to standard output only once every identifier has been checked, every trader that traded has its
+reference data, and the trades balance (TR-002, TR-005, PT-008); exit code `1` otherwise, with the reason. Standard error lists the fields left out (TR-003).
 
 ## Fields
 
@@ -51,6 +61,10 @@ PT-008); exit code `1` otherwise, with the reason. Standard error lists the fiel
 | 33, 34 Price, currency | `Pric/Pric/MntryVal/Amt` and its `Ccy` | the journal and the tick size; reference data |
 | 36 Venue | `TradVn`: the venue's MIC | reference data |
 | 41 Instrument | `FinInstrm/Id`: the ISIN | reference data |
+| 57 Investment decision within firm | `InvstmtDcsnPrsn`: the trader's `Prsn/Othr` (`Id`, `SchmeNm`) or `Algo`, only if it is marked `investment-decision=true`; else left out | the journal (the side's trader) and the trader's reference data (TR-005) |
+| 58 Country of the branch of the decision maker | `InvstmtDcsnPrsn/Prsn/CtryOfBrnch`, for a person | the trader's reference data |
+| 59 Execution within firm | `ExctgPrsn`: the trader's `Prsn/Othr` (`Id`, `SchmeNm`: `Prtry` `CONCAT`, or `Cd` `NIDN` or `CCPT`) or `Algo`; left out for trader `0` | the journal and the trader's reference data (TR-005) |
+| 60 Country of the branch of the executor | `ExctgPrsn/Prsn/CtryOfBrnch`, for a person | the trader's reference data |
 
 ## Not in the reports
 
@@ -63,7 +77,8 @@ before the reports go to the regulator:
 - the transmission of order indicator and the transmitting firms (fields 25 to 27; field 25 is mandatory);
 - its trading capacity (field 29, mandatory: dealing on own account, matched principal, or any other);
 - the country of the branch membership (field 37);
-- who decided and who executed within the firm (fields 57 to 60);
+- who decided and who executed within the firm (fields 57 to 60) for the sides entered by the member itself
+  (trader `0`), and who decided (57, 58) for those of a trader not marked `investment-decision=true` (TR-005);
 - the waiver, short-selling, OTC post-trade and commodity derivative indicators (fields 61 to 64);
 - the securities financing transaction indicator (field 65, mandatory).
 
@@ -75,6 +90,12 @@ before the reports go to the regulator:
   use. The submission envelope (business application header) a regulator requires is not written either.
 - A symbol with other characters than capital letters and digits is refused (`BRK.B`): transaction reference numbers
   cannot carry them.
+- Fields 57 and 58 name the trader itself or nothing: a decision taken by another person or algorithm of the firm than
+  the one that executed cannot be given. A `CONCAT` code is checked for its form (an assigned country, a real
+  date, letters padded with `#` at their end), not against the person: the member removes prefixes, accents and
+  punctuation from the names before giving it, as RTS 22 art. 6 asks. `NIDN` and `CCPT` codes are checked as 1 to
+  35 capital letters and digits, not against each country's format, nor against the priority of identifiers
+  RTS 22 Annex II sets per nationality. Countries are those the JDK knows (`Locale.getISOCountries`).
 - One lot is reported as one unit; an instrument traded in lots of several units needs its lot size applied.
 - Reports are written per instrument and per run; cancelling or amending a report already sent (`Cxl`) is not
   supported.
