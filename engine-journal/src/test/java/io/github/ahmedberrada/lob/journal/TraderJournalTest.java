@@ -46,11 +46,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Format version 10: the trader of every command record and event batch, the traders of trades and mass cancels,
- * and traders in snapshots. Version 8 and 9 records, which have none, read as trader 0.
+ * and traders in snapshots. Version 8 and 9 records, which have none, read as trader 0 in the files of those
+ * versions, and are corruption in a version 10 file.
  */
 class TraderJournalTest {
 
     private static final MemberLimits LIMITS = new MemberLimits(10, 20, 30, 40, 50);
+    private static final short V8 = 8;
+    private static final short V9 = 9;
 
     @TempDir
     Path directory;
@@ -120,11 +123,76 @@ class TraderJournalTest {
     @Test
     @Rulebook("MB-005")
     void versionNineRecordsReadAsTraderZero() throws IOException {
-        assertThat(Codec.decodeEntry(versionNineCancel())).isEqualTo(new JournalEntry(5, 1_000, new CancelOrder(42), 3));
-        assertThat(Codec.decodeBatch(versionNineBatch())).isEqualTo(new EventBatch(5, 1_000, List.of(
-                new TradeExecuted(11, 2, 1, Side.BUY, 100, 5, 0, 1, 3, 4),
-                new MassCancelled(12, 3, null, 2)), 3));
-        assertThat(Codec.decodeEntry(versionNineCancel()).traderId()).isZero();
+        for (short version : new short[] {V8, V9}) {
+            assertThat(Codec.decodeEntry(versionNineCancel(), version))
+                    .isEqualTo(new JournalEntry(5, 1_000, new CancelOrder(42), 3));
+            assertThat(Codec.decodeBatch(versionNineBatch(), version)).isEqualTo(new EventBatch(5, 1_000, List.of(
+                    new TradeExecuted(11, 2, 1, Side.BUY, 100, 5, 0, 1, 3, 4),
+                    new MassCancelled(12, 3, null, 2)), 3));
+            assertThat(Codec.decodeEntry(versionNineCancel(), version).traderId()).isZero();
+        }
+    }
+
+    @Test
+    @Rulebook({"RS-004", "MB-005"})
+    void aFileOfVersionTenRequiresTheTraderAndRefusesTheCodesWithoutTraders() throws IOException {
+        assertThatThrownBy(() -> Codec.decodeEntry(versionNineCancel()))
+                .as("a command record without its trader").isInstanceOf(JournalCorruptedException.class)
+                .hasMessageContaining("shorter");
+        assertThatThrownBy(() -> Codec.decodeBatch(Arrays.copyOf(Codec.encodeBatch(new EventBatch(1, 2, List.of(), 3, 7)),
+                28))).as("an event batch without its trader").isInstanceOf(JournalCorruptedException.class)
+                .hasMessageContaining("shorter");
+        assertThatThrownBy(() -> Codec.decodeBatch(append(versionNineBatch(), 8)))
+                .as("a trade without traders, even with the batch's trader")
+                .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("event type 3");
+        byte[] massCancel = bytes(out -> {
+            out.writeLong(5);
+            out.writeLong(1_000);
+            out.writeLong(3);
+            out.writeInt(1);
+            out.writeByte(20);
+            out.writeLong(12);
+            out.writeLong(3);
+            out.writeByte(0);
+            out.writeLong(2);
+            out.writeLong(0);
+        });
+        assertThatThrownBy(() -> Codec.decodeBatch(massCancel)).as("a mass cancel without its trader")
+                .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("event type 20");
+        assertThat(Codec.decodeBatch(massCancel, V9)).as("read in a version 9 file").isEqualTo(
+                new EventBatch(5, 1_000, List.of(new MassCancelled(12, 3, null, 2)), 3));
+
+        // a version 10 record appended to a version 8 or 9 file reads as in a version 10 file
+        JournalEntry entry = new JournalEntry(1, 2, new CancelOrder(9), 3, 7);
+        EventBatch batch = new EventBatch(1, 2, List.of(new TradeExecuted(4, 2, 1, Side.SELL, 100, 5, 0, 0, 3, 4, 7, 8),
+                new MassCancelled(5, 3, Side.BUY, 1, 7)), 3, 7);
+        for (short version : new short[] {V8, V9, Codec.FORMAT_VERSION}) {
+            assertThat(Codec.decodeEntry(Codec.encodeEntry(entry), version)).isEqualTo(entry);
+            assertThat(Codec.decodeBatch(Codec.encodeBatch(batch), version)).isEqualTo(batch);
+        }
+    }
+
+    @Test
+    @Rulebook({"RS-004", "MB-005"})
+    void aVersionTenJournalWithARecordWithoutTraderIsCorrupt() throws IOException {
+        Files.createDirectories(directory);
+        try (FrameWriter commands = new FrameWriter(directory.resolve(JournaledEngine.COMMANDS_FILE), 0)) {
+            commands.append(Codec.encodeHeader(new Codec.Header(Codec.Kind.COMMANDS, INSTRUMENT)));
+            commands.append(Codec.encodeEntry(new JournalEntry(1, 1_000, new CancelOrder(41), 3, 7)));
+            commands.append(withLong(versionNineCancel(), 0, 2));
+        }
+        try (JournalReader<JournalEntry> reader = JournalReader.commands(directory.resolve(JournaledEngine.COMMANDS_FILE))) {
+            assertThat(reader.next()).isEqualTo(new JournalEntry(1, 1_000, new CancelOrder(41), 3, 7));
+            assertThatThrownBy(reader::next).isInstanceOf(JournalCorruptedException.class)
+                    .hasMessageContaining("shorter");
+        }
+        try (FrameWriter events = new FrameWriter(directory.resolve(JournaledEngine.EVENTS_FILE), 0)) {
+            events.append(versionNineHeader(Codec.Kind.EVENTS));
+            events.append(withLong(versionNineBatch(), 0, 1));
+        }
+        try (JournalReader<EventBatch> reader = JournalReader.events(directory.resolve(JournaledEngine.EVENTS_FILE))) {
+            assertThat(reader.next().events()).as("the same batch in a version 9 file").hasSize(2);
+        }
     }
 
     @Test
@@ -156,10 +224,10 @@ class TraderJournalTest {
         byte[] entry = Codec.encodeEntry(new JournalEntry(1, 2, new CancelOrder(9), 3, 7));
         byte[] batch = Codec.encodeBatch(new EventBatch(1, 2, List.of(), 3, 7));
         for (int extra : new int[] {1, 7, 9}) {
-            assertThatThrownBy(() -> Codec.decodeEntry(append(versionNineCancel(), extra)))
+            assertThatThrownBy(() -> Codec.decodeEntry(append(versionNineCancel(), extra), V9))
                     .as("a version 9 record and %d bytes", extra)
                     .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("trailing");
-            assertThatThrownBy(() -> Codec.decodeBatch(append(versionNineBatch(), extra)))
+            assertThatThrownBy(() -> Codec.decodeBatch(append(versionNineBatch(), extra), V9))
                     .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("trailing");
             assertThatThrownBy(() -> Codec.decodeEntry(append(entry, extra)))
                     .as("a version 10 record and %d bytes", extra)
@@ -167,7 +235,8 @@ class TraderJournalTest {
             assertThatThrownBy(() -> Codec.decodeBatch(append(batch, extra)))
                     .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("trailing");
         }
-        assertThat(Codec.decodeEntry(append(versionNineCancel(), 8)).traderId()).as("8 zero bytes: trader 0").isZero();
+        assertThat(Codec.decodeEntry(append(versionNineCancel(), 8), V9).traderId()).as("8 zero bytes: trader 0")
+                .isZero();
     }
 
     @Test
