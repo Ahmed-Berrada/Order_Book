@@ -74,6 +74,8 @@ class ReplicationProtocolTest {
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
             DataInputStream in = new DataInputStream(socket.getInputStream());
             out.writeByte(Replication.HELLO);
+            out.writeInt(Replication.VERSION);
+            out.writeByte(Replication.COMMANDS);
             out.writeUTF("AAPL");
             out.writeLong(1);
             out.write(new byte[32]);
@@ -99,6 +101,43 @@ class ReplicationProtocolTest {
             assertThatThrownBy(() -> ReplicationLink.asPrimary(new Socket("127.0.0.1", impostor.getLocalPort()),
                     SECRET, "AAPL", 1)).hasMessageContaining("could not prove the replication secret");
         }
+    }
+
+    @Test
+    @Rulebook({"RS-014", "RS-018"})
+    void aPeerOfAnotherProtocolVersionIsRefusedAndSaysSo() throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", standby.port())) {
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            out.writeByte(Replication.HELLO_V1);                                // a primary of the first release
+            out.writeUTF("AAPL");
+            out.writeLong(1);
+            out.write(new byte[32]);
+            assertThat(in.readByte()).isEqualTo(Replication.REFUSED);
+            assertThat(in.readUTF()).isEqualTo("replication protocol version 1, this standby speaks version 2: run the "
+                    + "same release on both");
+        }
+        try (Socket socket = new Socket("127.0.0.1", standby.port())) {
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            out.writeByte(Replication.HELLO);
+            out.writeInt(3);                                                     // a later one
+            assertThatThrownBy(() -> Replication.expect(new DataInputStream(socket.getInputStream()),
+                    Replication.CHALLENGE)).hasMessage("the standby refused: replication protocol version 3, this "
+                            + "standby speaks version 2: run the same release on both");
+        }
+        try (ServerSocket older = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread.ofPlatform().daemon(true).start(() -> {
+                try (Socket socket = older.accept()) {
+                    socket.getInputStream().read();                              // not its HELLO: it hangs up
+                } catch (IOException e) {
+                    // the primary hung up
+                }
+            });
+            assertThatThrownBy(() -> ReplicationLink.asPrimary(new Socket("127.0.0.1", older.getLocalPort()),
+                    SECRET, "AAPL", 1)).hasMessage("the standby hung up on the handshake: does it speak replication "
+                            + "protocol version 2? Run the same release on both");
+        }
+        assertThat(Files.exists(root.resolve("AAPL"))).as("nothing was replicated").isFalse();
     }
 
     @Test

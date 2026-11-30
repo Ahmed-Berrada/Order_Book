@@ -29,7 +29,7 @@ final class ReplicationClient implements AutoCloseable {
     /** How long connecting, comparing the files and catching up may take: whole journals are hashed and sent. */
     static final Duration CATCH_UP = Duration.ofMinutes(10);
 
-    private static final ScheduledThreadPoolExecutor WATCHDOG = new ScheduledThreadPoolExecutor(1, r -> {
+    static final ScheduledThreadPoolExecutor WATCHDOG = new ScheduledThreadPoolExecutor(1, r -> {
         Thread thread = new Thread(r, "lob-replication-watchdog");
         thread.setDaemon(true);
         return thread;
@@ -153,30 +153,44 @@ final class ReplicationClient implements AutoCloseable {
         }
     }
 
-    private void open() throws IOException {
+    /**
+     * Opens a connection to the standby, over TLS if the target has it (RS-017). The plain socket is given to
+     * {@code connecting} before anything blocks, so that a watchdog can close it; it is closed on failure.
+     */
+    static Socket dial(ReplicationTarget target, java.util.function.Consumer<Socket> connecting) throws IOException {
         Socket socket = new Socket();
-        connecting = socket;
+        connecting.accept(socket);
         try {
             socket.setKeepAlive(true);
             socket.setTcpNoDelay(true);
             socket.connect(new InetSocketAddress(target.host(), target.port()),
                     (int) Math.min(Integer.MAX_VALUE, target.timeout().toMillis()));
-            Socket channel = socket;
             if (target.tls() == null && !target.clearTextAllowed() && !socket.getInetAddress().isLoopbackAddress()) {
                 // Checked on the address reached, every time: a name that resolved to loopback when the venue started
                 // may not now (RS-017).
                 throw new IOException("the standby " + target.host() + " is at " + socket.getInetAddress()
                         + ", beyond loopback: the link would carry every order in clear (RS-017)");
             }
-            if (target.tls() != null) {                    // RS-017: encrypted, the standby's certificate checked
-                javax.net.ssl.SSLContext context = target.tls().context();
-                javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) context.getSocketFactory()
-                        .createSocket(socket, target.host(), target.port(), true);
-                tls.setSSLParameters(ReplicationTls.parameters(tls.getSSLParameters(), true));
-                tls.startHandshake();                      // under the catch-up deadline: closing socket ends it
-                channel = tls;
+            if (target.tls() == null) {
+                return socket;
             }
-            ReplicationLink opened = ReplicationLink.asPrimary(channel, target.secret(), symbol, term);
+            // RS-017: encrypted, the standby's certificate checked
+            javax.net.ssl.SSLContext context = target.tls().context();
+            javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) context.getSocketFactory()
+                    .createSocket(socket, target.host(), target.port(), true);
+            tls.setSSLParameters(ReplicationTls.parameters(tls.getSSLParameters(), true));
+            tls.startHandshake();                          // under the caller's deadline: closing the socket ends it
+            return tls;
+        } catch (IOException | RuntimeException e) {
+            socket.close();
+            throw e;
+        }
+    }
+
+    private void open() throws IOException {
+        Socket socket = dial(target, s -> connecting = s);
+        try {
+            ReplicationLink opened = ReplicationLink.asPrimary(socket, target.secret(), symbol, term);
             link = opened;
             ReplicationLink.Message welcome = opened.receive();
             if (welcome.type() != Replication.WELCOME) {
@@ -200,7 +214,7 @@ final class ReplicationClient implements AutoCloseable {
                 standbyLengths[f] = length;
             }
         } catch (IOException | RuntimeException e) {
-            socket.close();
+            connecting.close();                     // the plain socket: at once, even under a blocked TLS layer
             link = null;
             throw e;
         }

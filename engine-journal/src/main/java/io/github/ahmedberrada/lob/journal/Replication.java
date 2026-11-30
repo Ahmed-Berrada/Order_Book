@@ -13,20 +13,41 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 
 /**
- * The replication protocol between a primary and its standby (RS-014 to RS-016, ADR-0025), and the term file.
+ * The replication protocol between a primary and its standby (RS-014 to RS-016, RS-018, ADR-0025, ADR-0028), and the
+ * term file.
  *
  * <p>Per instrument, over one TCP connection, both sides prove the shared secret ({@link ReplicationLink}); then the
  * standby sends {@code WELCOME} with its term and the length and SHA-256 of each file it holds, or {@code REFUSED}.
  * The primary sends {@code DATA(file, offset, bytes)} for what the standby lacks and {@code SYNC(sequence)}, which the
  * standby answers with {@code ACK(lengths)} once the bytes are on its device. Every message after the handshake is
  * authenticated; only a refusal is not, and it ends the connection.
+ *
+ * <p>Snapshots travel on a second connection per instrument, its {@link #SNAPSHOTS} channel (RS-018, ADR-0028): the
+ * standby's {@code WELCOME} gives its term, the length and SHA-256 of its event journal and its newest snapshot; the
+ * primary sends {@code RESET} if that event journal is not a prefix of its own, then for each snapshot
+ * {@code OFFER(sequence, commands length, events length, size, SHA-256)}, answered {@code ACCEPT(events held)} or
+ * {@code DECLINE(reason)}; after an acceptance, {@code EVENTS(offset, bytes)} up to the events length and
+ * {@code SNAPSHOT(offset, bytes)} up to the size, which the standby answers with {@code STORED(sequence)} once the
+ * snapshot is on its device.
+ *
+ * <p>{@code HELLO} names the protocol {@link #VERSION} and the channel. A standby refuses any other version, and the
+ * first version's {@code HELLO}, which named none.
  */
 final class Replication {
 
     /** The fencing term of an instrument's journal: the number of the latest promotion (RS-016). */
     static final String TERM_FILE = "replication.term";
 
-    static final byte HELLO = 1;
+    /** The protocol version: 2 added the snapshot channel (RS-018). Both ends must speak the same one. */
+    static final int VERSION = 2;
+
+    /** The command journal and its seals, replicated synchronously (RS-014). */
+    static final byte COMMANDS = 0;
+    /** Snapshots and the event journal up to them, best effort (RS-018). */
+    static final byte SNAPSHOTS = 1;
+
+    /** The {@code HELLO} of protocol version 1, without a version: refused. */
+    static final byte HELLO_V1 = 1;
     static final byte CHALLENGE = 2;
     static final byte AUTH = 3;
     static final byte WELCOME = 4;
@@ -34,6 +55,14 @@ final class Replication {
     static final byte DATA = 6;
     static final byte SYNC = 7;
     static final byte ACK = 8;
+    static final byte HELLO = 9;
+    static final byte RESET = 10;
+    static final byte OFFER = 11;
+    static final byte ACCEPT = 12;
+    static final byte DECLINE = 13;
+    static final byte EVENTS = 14;
+    static final byte SNAPSHOT = 15;
+    static final byte STORED = 16;
 
     /** The replicated files, in protocol order: the command journal, then its seals (RS-013). */
     static final String[] FILES = {JournaledEngine.COMMANDS_FILE, JournalSealer.FILE};
@@ -109,6 +138,15 @@ final class Replication {
             }
         }
         return digest.digest();
+    }
+
+    /** SHA-256 of bytes in memory. */
+    static byte[] sha256(byte[] bytes) throws IOException {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(bytes);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("SHA-256 is required of every JVM", e);
+        }
     }
 
     static long size(Path file) throws IOException {
