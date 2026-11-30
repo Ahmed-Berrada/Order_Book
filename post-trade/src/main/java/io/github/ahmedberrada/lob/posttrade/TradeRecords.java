@@ -75,6 +75,7 @@ public final class TradeRecords {
         BigDecimal notional = price.multiply(BigDecimal.valueOf(trade.quantity()));
         return new TradeRecord(instrument + "-" + trade.sequence(), date, batch.timestampMicros(), instrument,
                 taker ? trade.takerMemberId() : trade.makerMemberId(),
+                taker ? trade.takerTraderId() : trade.makerTraderId(),
                 taker ? trade.takerOrderId() : trade.makerOrderId(), side, liquidity, trade.priceTicks(), price,
                 trade.quantity(), notional, fees.fee(notional, liquidity));
     }

@@ -91,6 +91,19 @@ class TradeRecordsTest {
     }
 
     @Test
+    @Rulebook({"PT-002", "TR-005"})
+    void eachSideCarriesTheTraderOfItsOrder() throws IOException {
+        List<TradeRecord> records = records(Journals.MORNING, List.of(
+                by(1, 7, new LimitOrder(Side.SELL, 10_000, 10)),
+                by(2, new LimitOrder(Side.BUY, 10_000, 4)),                        // trader 0: the member itself
+                by(2, 3, new LimitOrder(Side.BUY, 10_000, 4))));
+
+        assertThat(records).extracting(TradeRecord::memberId, TradeRecord::traderId, TradeRecord::side)
+                .containsExactly(tuple(2L, 0L, Side.BUY), tuple(1L, 7L, Side.SELL),
+                        tuple(2L, 3L, Side.BUY), tuple(1L, 7L, Side.SELL));
+    }
+
+    @Test
     @Rulebook("PT-005")
     void theTradeDateIsTheUtcDateOfTheCommand() throws IOException {
         List<TradeRecord> records = records(Journals.BEFORE_MIDNIGHT, List.of(
