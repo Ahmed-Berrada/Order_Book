@@ -27,8 +27,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>Off the instrument's thread, which only hands it an {@link Offer}, and on a connection of its own: a transfer can
  * neither delay nor break the synchronous replication of the command journal (RS-014). It is best effort. A failed
- * transfer is counted and kept for the caller to report, the connection dropped, and the next offer reconnects; the
- * instrument goes on. Only the newest offer waits: one that a newer snapshot overtakes is dropped.
+ * transfer is counted and kept for the caller to report, the connection dropped, and the next offer reconnects,
+ * comparing the event journals again; an offer the standby declines is counted too, but the connection stays up for
+ * the next. The instrument goes on. Only the newest offer waits: one that a newer snapshot overtakes is dropped.
  */
 final class SnapshotReplicator implements AutoCloseable {
 
@@ -143,14 +144,19 @@ final class SnapshotReplicator implements AutoCloseable {
                     within(deadline(offer), () -> send(offer));
                 }
             } catch (IOException | RuntimeException e) {
-                if (!closed) {
-                    lastFailure = new IOException("snapshot " + offer.sequence() + " of " + symbol
-                            + " did not reach the standby: " + e, e);
-                    failures.incrementAndGet();
-                }
+                failed(offer, e);
             } finally {
                 sending.unlock();
             }
+        }
+    }
+
+    /** Counts a snapshot that did not reach the standby, and keeps why for the caller to report. */
+    private void failed(Offer offer, Exception cause) {
+        if (!closed) {
+            lastFailure = new IOException("snapshot " + offer.sequence() + " of " + symbol
+                    + " did not reach the standby: " + cause, cause);
+            failures.incrementAndGet();
         }
     }
 
@@ -208,7 +214,10 @@ final class SnapshotReplicator implements AutoCloseable {
         current.flush();
         ReplicationLink.Message answer = current.receive();
         if (answer.type() == Replication.DECLINE) {
-            throw new IOException("the standby declined it: " + answer.reader().readUTF());
+            // The exchange is complete and the connection sound: the next offer goes on it, without comparing the
+            // event journals again.
+            failed(offer, new IOException("the standby declined it: " + answer.reader().readUTF()));
+            return;
         }
         if (answer.type() != Replication.ACCEPT) {
             throw new IOException("replication protocol: expected an acceptance, got " + answer.type());
