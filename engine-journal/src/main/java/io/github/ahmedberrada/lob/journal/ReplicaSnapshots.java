@@ -26,8 +26,8 @@ import java.util.function.Supplier;
  */
 final class ReplicaSnapshots implements Closeable {
 
-    /** Larger offers are refused: a snapshot is one frame of at most 1 MiB. */
-    static final long MAX_SNAPSHOT_BYTES = 1L << 24;
+    /** Larger offers are refused: a snapshot is one frame, its header and a payload of at most 1 MiB. */
+    static final long MAX_SNAPSHOT_BYTES = FrameReader.HEADER_BYTES + FrameReader.MAX_PAYLOAD_BYTES;
 
     private final Path directory;
     private final Path events;
