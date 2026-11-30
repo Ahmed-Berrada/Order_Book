@@ -92,8 +92,10 @@ an old one, and the instrument does not open (RS-015).
   from about 4 ms to about 245 ms. Pacing (64 MiB/s) and a flush every 8 MiB bound what any one command flush waits
   behind; they do not remove it. The runbook recommends a device of its own for the standby's root and a limit on
   the link where its network is shared.
-- ➖ Two connections per instrument on the standby (its cap is raised to 512), and the event journal crosses the
-  network as well as the commands.
+- ➖ Two connections per instrument on the standby, each channel with a cap of its own (256 command connections, 256
+  snapshot connections, and 256 still authenticating): snapshot connections, a replacement included, never take a
+  command connection's place, so they can never get one refused. The event journal crosses the network as well as
+  the commands.
 - ➖ The standby's snapshot can lag the primary's by one interval or more after a failure; promotion then replays
   more, never wrongly.
 - Promotion is unchanged: an operator's command, with the standby stopped (ADR-0025 §4).
