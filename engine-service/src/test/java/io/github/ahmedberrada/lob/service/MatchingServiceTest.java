@@ -435,4 +435,43 @@ class MatchingServiceTest {
             assertThat(service.creditExposure(7)).isEqualByComparingTo("10.00");
         }
     }
+
+    @Test
+    @Rulebook({"MB-005", "RK-008", "RK-010", "OE-008"})
+    void tradersRunUnderTheirOwnLimitsAndShareTheirMembersCreditAndThrottles() throws IOException {
+        AtomicLong now = new AtomicLong(1_000_000);
+        try (MatchingService service = withCreditLimit(directory, now, new IngressLimits(2, 0, 0))) {
+            service.submit("AAPL", new io.github.ahmedberrada.lob.core.SetTraderLimits(7, 3,
+                    new MemberLimits(5, 0, 0, 0, 0))).join();
+            assertThat(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 6), 7, 3, null).join().events())
+                    .as("trader 3's own limit").first().isInstanceOf(OrderRejected.class);
+            EventBatch batch = service.submit("AAPL", new LimitOrder(Side.BUY, 100, 5), 7, 3, null).join();
+            assertThat(batch.memberId()).isEqualTo(7);
+            assertThat(batch.traderId()).isEqualTo(3);
+            orderId(batch);
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 6), 7, 4, null), Reason.CREDIT_LIMIT);
+            assertThat(service.creditExposure(7)).as("trader 3's order counts as the member's")
+                    .isEqualByComparingTo("5.00");
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 1), 7, 4, null), Reason.THROTTLED);
+            now.addAndGet(1_000_000);                                            // a second later
+            assertThat(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, null).join().traderId())
+                    .as("the member itself is trader 0").isZero();
+            assertThatIllegalArgumentException().isThrownBy(
+                    () -> service.submit("AAPL", new MarketOrder(Side.BUY, 1), 7, -1, null));
+            assertThatIllegalArgumentException().isThrownBy(
+                    () -> service.submit("AAPL", new MarketOrder(Side.BUY, 1), 0, 1, null));
+        }
+    }
+
+    @Test
+    @Rulebook({"MB-005", "RK-007"})
+    void aTraderOfARestrictedMemberIsRestrictedToo() throws IOException {
+        try (MatchingService service = MatchingService.start(directory, List.of(AAPL, MSFT), OPTIONS,
+                () -> 1_000_000L, 10_000, CommandObserver.NONE, IngressLimits.NONE, java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Set.of("AAPL")))) {
+            assertRefused(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, 2, null), Reason.RESTRICTED);
+            assertThat(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 1), 7, 2, null).join().traderId())
+                    .isEqualTo(2);
+        }
+    }
 }
