@@ -174,19 +174,23 @@ def _aggressive(r: OrderRecord, member: int, side: str, uncross: Set[int]) -> bo
 
 def _closes(records: Sequence[OrderRecord], trades: Dict[Tuple[str, str], List[OrderRecord]],
             uncross: Set[int]) -> Dict[Tuple[str, str], List[Tuple[datetime, str]]]:
-    """The closes of each (date, instrument): every end of continuous trading (a PHASE_CHANGED out of CONTINUOUS), and
-    the day's last record if continuous trading did not end after the day's last continuous trade."""
-    closes: Dict[Tuple[str, str], List[Tuple[datetime, str]]] = defaultdict(list)
-    last: Dict[Tuple[str, str], OrderRecord] = {}
+    """The closes of each (date, instrument): every end of continuous trading (a PHASE_CHANGED out of CONTINUOUS) that
+    continuous trading does not resume after the same day, so not an interruption such as a volatility call; and the
+    time of the day's last continuous trade if continuous trading did not end at or after it."""
+    ends: Dict[Tuple[str, str], List[Tuple[datetime, str]]] = defaultdict(list)
     for r in records:
+        if r.record != "PHASE_CHANGED":
+            continue
         key = (_date(r), r.instrument)
-        last[key] = r
-        if r.record == "PHASE_CHANGED" and r.detail.startswith("CONTINUOUS to "):
-            closes[key].append((r.timestamp, r.detail))
+        if r.detail.startswith("CONTINUOUS to "):
+            ends[key].append((r.timestamp, r.detail))
+        elif r.detail.endswith(" to CONTINUOUS"):
+            ends[key].clear()                                   # an interruption: continuous trading resumed
+    closes: Dict[Tuple[str, str], List[Tuple[datetime, str]]] = defaultdict(list, ends)
     for key, day in trades.items():
         continuous = [r for r in day if id(r) not in uncross]
         if continuous and not any(t >= continuous[-1].timestamp for t, _ in closes[key]):
-            closes[key].append((last[key].timestamp, "end of day"))
+            closes[key].append((continuous[-1].timestamp, "end of day"))
     return closes
 
 
@@ -207,7 +211,7 @@ def marking_the_close(records: Sequence[OrderRecord], thresholds: Thresholds = T
     uncross = _uncrosses(records)
     alerts = []
     for key, closes in sorted(_closes(records, trades, uncross).items()):
-        day = trades.get(key, [])
+        day = [r for r in trades.get(key, []) if id(r) not in uncross]     # the continuous trades
         for close, what in closes:
             opens = close - timedelta(seconds=t.close_window_seconds)
             before = [r for r in day if r.timestamp < opens]
@@ -251,16 +255,33 @@ def momentum_ignition(records: Sequence[OrderRecord], thresholds: Thresholds = T
                 aggressive = [i for i, r in enumerate(day) if _aggressive(r, member, side, uncross)]
                 start = 0
                 while start < len(aggressive):
-                    first = day[aggressive[start]]
-                    burst = [i for i in aggressive[start:]
-                             if (day[i].timestamp - first.timestamp).total_seconds() <= t.ignition_window_seconds]
-                    alert = _ignition(day, member, side, burst, t) if aggressive[start] > 0 else None
+                    burst = _burst(day, member, side, aggressive[start:], t)
+                    alert = None
+                    if aggressive[start] > 0:
+                        for end in range(len(burst), 0, -1):        # the longest prefix that meets every threshold
+                            alert = _ignition(day, member, side, burst[:end], t)
+                            if alert is not None:
+                                break
                     if alert is None:
                         start += 1
                         continue
                     alerts.append(alert)
                     start += len(burst)
     return sorted(alerts, key=lambda a: (a.trade_date, a.instrument, a.member_id, a.evidence["burst_start"]))
+
+
+def _burst(day: List[OrderRecord], member: int, side: str, aggressive: List[int], t: Thresholds) -> List[int]:
+    """The candidate burst from the first of these aggressive trades: those within the window of it, up to the member's
+    first trade the other way (as taker or maker), where it started trading back."""
+    first = day[aggressive[0]]
+    burst = []
+    for i in aggressive:
+        if (day[i].timestamp - first.timestamp).total_seconds() > t.ignition_window_seconds:
+            break
+        if burst and any(_taker_side(r, member) == _opposite(side) for r in day[burst[-1] + 1:i]):
+            break
+        burst.append(i)
+    return burst
 
 
 def _ignition(day: List[OrderRecord], member: int, side: str, burst: List[int], t: Thresholds) -> Optional[Alert]:

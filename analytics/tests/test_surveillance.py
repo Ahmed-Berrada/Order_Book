@@ -210,6 +210,40 @@ class MarkingTheCloseTest(unittest.TestCase):
         self.assertEqual(surveillance.marking_the_close(records), [],
                          "the uncross's taker is a convention (AU-002), and the day ended with the phase change")
 
+    def test_a_late_cancel_does_not_move_the_end_of_day_close(self):
+        records = quiet_morning() + [priced(900 + i, 5, 10 + i, "BUY", 10, 6, 20 + i, 10_002 + 2 * i) for i in range(3)]
+        records.append(OrderRecord(at(2_000), "PTX", 6, "99", "ORDER_CANCELLED", "BUY", "1", "", "CLIENT_REQUEST"))
+        (alert,) = surveillance.marking_the_close(records)
+        self.assertEqual((alert.evidence["close_kind"], alert.evidence["close"]), ("end of day", at(902).isoformat()),
+                         "the close is the day's last continuous trade, not its last record")
+
+    def test_a_volatility_interruption_is_not_a_close(self):
+        records = quiet_morning() + [priced(5_000, 5, 10, "BUY", 5, 6, 20, 10_002),
+                                     priced(5_000, 5, 10, "BUY", 5, 7, 21, 10_006),
+                                     venue(5_000, "PHASE_CHANGED", "CONTINUOUS to CALL"),
+                                     venue(5_300, "AUCTION_PRICE", price=10_006),
+                                     priced(5_300, 8, 50, "BUY", 10, 9, 51, 10_006),
+                                     venue(5_300, "PHASE_CHANGED", "CALL to CONTINUOUS"),
+                                     priced(6_000, 1, 60, "BUY", 10, 2, 61, 10_006),
+                                     venue(20_000, "PHASE_CHANGED", "CONTINUOUS to CALL")]
+        self.assertEqual(surveillance.marking_the_close(records), [],
+                         "a sweep that trips an interruption is not marking: continuous trading resumed after it")
+
+    def test_an_interruptions_uncross_is_not_in_a_later_closes_window(self):
+        records = quiet_morning() + [priced(900, 5, 10, "BUY", 10, 6, 20, 10_002, trader=3),
+                                     priced(950, 5, 11, "BUY", 10, 6, 21, 10_004, trader=3),
+                                     venue(951, "PHASE_CHANGED", "CONTINUOUS to CALL"),
+                                     venue(960, "AUCTION_PRICE", price=10_020),
+                                     priced(960, 8, 50, "BUY", 100, 9, 51, 10_020),
+                                     venue(960, "PHASE_CHANGED", "CALL to CONTINUOUS"),
+                                     priced(990, 5, 12, "BUY", 10, 6, 22, 10_006, trader=3),
+                                     venue(1_000, "PHASE_CHANGED", "CONTINUOUS to CALL")]
+        (alert,) = surveillance.marking_the_close(records)
+        e = alert.evidence
+        self.assertEqual((e["close"], e["member_quantity"], e["window_quantity"], e["close_price_ticks"]),
+                         (at(1_000).isoformat(), 30, 30, 10_006),
+                         "the uncross's 100 lots and price are neither in the window's lots nor its move")
+
     def test_no_price_before_the_window_nothing_to_compare(self):
         records = [priced(900 + i, 5, 10 + i, "BUY", 10, 6, 20 + i, 10_002 + 2 * i) for i in range(3)]
         self.assertEqual(surveillance.marking_the_close(records), [])
@@ -263,6 +297,21 @@ class MomentumIgnitionTest(unittest.TestCase):
         self.assertEqual(self.scenario(back=0), [], "no trading back: a buyer, not an igniter")
         self.assertEqual(self.scenario(back_price=10_004), [], "at the burst's average: no profit")
         self.assertEqual(self.scenario(back_price=10_003), [], "at a loss")
+
+    def test_a_later_small_order_does_not_hide_a_burst_already_traded_into(self):
+        records = quiet_morning() + [priced(100, 5, 10, "BUY", 10, 6, 20, 10_002),
+                                     priced(101, 5, 11, "BUY", 10, 6, 21, 10_004),
+                                     priced(102, 5, 12, "BUY", 10, 6, 22, 10_006),
+                                     priced(103, 7, 40, "BUY", 20, 5, 41, 10_008),    # member 5 sells as maker
+                                     priced(109, 5, 13, "BUY", 1, 6, 23, 10_006)]     # then buys 1 lot, in 10 s
+        (alert,) = surveillance.momentum_ignition(records)
+        self.assertEqual((alert.evidence["orders"], alert.evidence["burst_end"], alert.evidence["unwind_quantity"]),
+                         ([10, 11, 12], at(102).isoformat(), 20), "the burst ends where the member traded back")
+
+    def test_the_longest_prefix_of_the_window_that_meets_the_thresholds(self):
+        (alert,) = self.scenario(times=(100, 102, 104, 109), prices=(10_002, 10_004, 10_006, 10_000), back=15)
+        self.assertEqual((alert.evidence["orders"], alert.evidence["move_ticks"]), ([10, 11, 12], 6),
+                         "a fourth buy back at the price before: the whole window moved nothing, its first three did")
 
     def test_the_days_first_trades_have_no_price_before(self):
         records = [priced(100 + i, 5, 10 + i, "BUY", 10, 6, 20 + i, 10_002 + 2 * i) for i in range(3)]
