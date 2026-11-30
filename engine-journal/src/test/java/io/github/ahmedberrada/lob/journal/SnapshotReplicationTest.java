@@ -450,6 +450,14 @@ class SnapshotReplicationTest {
             out.writeLong(0);                                           // empty: no snapshot is
             out.write(hash);
         })).isEqualTo("the standby refused: bad snapshot offer");
+        assertThat(refusalOf(snapshots("AAPL", 1), out -> {
+            out.writeByte(Replication.OFFER);
+            out.writeLong(5);
+            out.writeLong(3);
+            out.writeLong(2);
+            out.writeLong(FrameReader.HEADER_BYTES + FrameReader.MAX_PAYLOAD_BYTES + 1);  // more than one frame
+            out.write(hash);
+        })).isEqualTo("the standby refused: bad snapshot offer");
         assertThat(refusalOf(snapshots("AAPL", 1), out -> out.writeByte(Replication.SYNC)))
                 .isEqualTo("the standby refused: unexpected message 7");
         assertThat(refusalOf(snapshots("AAPL", 1), good, out -> {
