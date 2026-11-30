@@ -584,6 +584,46 @@ class SnapshotReplicationTest {
     }
 
     @Test
+    void aDeclinedOfferIsCountedAndTheNextGoesOnTheSameConnection() throws Exception {
+        try (ServerSocket fake = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread.ofPlatform().daemon(true).start(() -> {
+                try (Socket socket = fake.accept()) {
+                    fake.close();                                       // a second connection is refused
+                    ReplicationLink link = ReplicationLink.asStandby(socket);
+                    link.authenticate(SECRET, link.readHello());
+                    welcome(link);
+                    link.send(Replication.DECLINE, ReplicationLink.body(out -> out.writeUTF("not yet")));
+                    link.flush();
+                    link.receive();                                     // the next offer
+                    link.send(Replication.ACCEPT, ReplicationLink.body(out -> out.writeLong(0)));
+                    link.flush();
+                    link.receive();                                     // the snapshot
+                    link.send(Replication.STORED, ReplicationLink.body(out -> out.writeLong(2)));
+                    link.flush();
+                    socket.getInputStream().readAllBytes();
+                } catch (IOException e) {
+                    // the primary hung up
+                }
+            });
+            Path directory = Files.createDirectories(primaryRoot.resolve("fake").resolve("AAPL"));
+            Files.write(SnapshotStore.file(directory, 1), new byte[] {1, 2});
+            Files.write(SnapshotStore.file(directory, 2), new byte[] {3, 4});
+            try (SnapshotReplicator replicator = new SnapshotReplicator(directory, "AAPL", new ReplicationTarget(
+                    "127.0.0.1", fake.getLocalPort(), SECRET, Duration.ofSeconds(5)))) {
+                replicator.offer(new SnapshotReplicator.Offer(1, 0, 0));
+                await(replicator::idle);
+                assertThat(replicator.failures()).isEqualTo(1);
+                assertThat(replicator.lastFailure()).hasMessage("snapshot 1 of AAPL did not reach the standby: "
+                        + "java.io.IOException: the standby declined it: not yet");
+                replicator.offer(new SnapshotReplicator.Offer(2, 0, 0));
+                await(replicator::idle);
+                assertThat(replicator.failures()).as("not reconnected: that would be refused").isEqualTo(1);
+                assertThat(replicator.replicated()).isEqualTo(1);
+            }
+        }
+    }
+
+    @Test
     void thePrimaryCountsAStandbyThatBreaksTheSnapshotProtocolAsAFailure() throws Exception {
         assertThat(failuresAgainst(link -> link.send(Replication.ACK, new byte[0]))).as("no welcome").isEqualTo(1);
         assertThat(failuresAgainst(link -> {

@@ -36,7 +36,9 @@ their own, per instrument, named in the `HELLO` as the snapshot channel, authent
 channel is bound into the proofs), over the same TLS (RS-017). A shared pool of two threads sends them. The
 instrument's thread only hands over an offer, which never blocks; only the newest offer waits, so a sender behind
 skips to the latest snapshot. A failed transfer closes that connection, is counted
-(`lob_replication_snapshot_failures_total`) and logged by the service, and the next offer reconnects. Every exchange
+(`lob_replication_snapshot_failures_total`) and logged by the service, and the next offer reconnects. An offer the
+standby declines (§3) is counted and logged as well, but the exchange is complete and the connection sound: it stays
+up for the next offer, so neither end hashes its event journal again (§4) for what is only a wait. Every exchange
 on it has a deadline of 10 minutes, the catch-up's, longer by the time its event journal takes at the paced rate
 below: it is in no one's way. The event journal is sent at no more than 64 MiB/s, a fixed cap
 (`SnapshotReplicator.EVENTS_BYTES_PER_SECOND`), so that a catch-up of gigabytes does not take the whole link at once.

@@ -199,8 +199,8 @@ now would replay more commands, and take longer.
 The log names the instrument and the cause (`a snapshot did not reach the standby`). Usually the standby's disk is
 full or failing, or the link was cut: the command link, which shares both, halts the instrument if it is the link
 (RS-015). A declined snapshot (`needs ... bytes of commands.journal`) means the standby's command journal is behind,
-which should not happen while the instrument trades. Fix the cause; the next snapshot is sent on a new connection,
-and every instrument sends its latest when the venue restarts. `lob_replication_snapshots_total` rising again shows
+which should not happen while the instrument trades. Fix the cause; the next snapshot is sent on a new connection
+(on the same one after a decline), and every instrument sends its latest when the venue restarts. `lob_replication_snapshots_total` rising again shows
 it is fixed.
 
 ## Backups and retention
