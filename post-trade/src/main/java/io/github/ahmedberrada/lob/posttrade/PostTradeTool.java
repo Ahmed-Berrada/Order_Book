@@ -21,7 +21,7 @@ import java.util.Optional;
  * lob-post-trade transactions &lt;instrument-directory&gt; --tick-size &lt;value&gt; --reporting &lt;file&gt;
  * </pre>
  *
- * Prints CSV, or with {@code transactions} the RTS 22 reports as XML (TR-001 to TR-004), on standard output, only
+ * Prints CSV, or with {@code transactions} the RTS 22 reports as XML (TR-001 to TR-005), on standard output, only
  * once every record has been computed and the trades balance (PT-008).
  * Exit codes: 0 success, 1 unreadable or unbalanced journal, 2 usage error.
  */
@@ -95,7 +95,10 @@ public final class PostTradeTool {
         return write(records, arguments.mode().equals("statement"), arguments.fees(), out, err);
     }
 
-    /** Prints the transaction reports, or nothing if the trades do not balance or a member has no LEI. */
+    /**
+     * Prints the transaction reports, or nothing if the trades do not balance, a member has no LEI or one of its
+     * traders no reference data.
+     */
     static int report(List<TradeRecord> records, ReportingData reporting, PrintStream out, PrintStream err) {
         Optional<String> imbalance = Balance.check(records);
         if (imbalance.isPresent()) {
@@ -115,7 +118,7 @@ public final class PostTradeTool {
         }
         out.print(document);
         err.println("note: the venue does not hold, and these reports leave out (TR-003): "
-                + String.join("; ", TransactionReports.NOT_HELD));
+                + String.join("; ", TransactionReports.leftOut(records, reporting)));
         return OK;
     }
 

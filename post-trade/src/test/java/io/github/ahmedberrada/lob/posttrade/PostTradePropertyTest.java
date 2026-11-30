@@ -38,7 +38,7 @@ class PostTradePropertyTest {
     private record Day(List<EventBatch> batches, List<Command> commands) {
     }
 
-    /** A day of a few hundred commands from members 1 to 4, with call phases, stops and icebergs. */
+    /** A day of a few hundred commands from members 1 to 4 and traders 0 to 2, with calls, stops and icebergs. */
     private static Day day(long seed) {
         SplittableRandom random = new SplittableRandom(seed);
         MatchingEngine engine = new MatchingEngine(Journals.INSTRUMENT);
@@ -60,15 +60,16 @@ class PostTradePropertyTest {
                 command = new SetPhase(random.nextBoolean() ? TradingPhase.CALL : TradingPhase.CONTINUOUS);
             }
             long member = random.nextLong(1, 5);
-            List<Event> events = engine.process(command, member);
-            batches.add(new EventBatch(i + 1, micros++, events, member));
+            long trader = random.nextLong(0, 3);                                   // 0: the member itself
+            List<Event> events = engine.process(command, member, trader);
+            batches.add(new EventBatch(i + 1, micros++, events, member, trader));
             commands.add(command);
         }
         return new Day(batches, commands);
     }
 
     @Property(tries = 200)
-    @Rulebook({"PT-001", "PT-002", "PT-003", "PT-004", "PT-005", "PT-007"})
+    @Rulebook({"PT-001", "PT-002", "PT-003", "PT-004", "PT-005", "PT-007", "TR-005"})
     void everyTradeGivesItsBuyerAndItsSellerWithTheRightFee(@ForAll long seed) {
         Day day = day(seed);
         TradeRecords trades = new TradeRecords("PTX", TICK, FEES);
@@ -93,6 +94,8 @@ class PostTradePropertyTest {
                 assertThat(sell.orderId()).isEqualTo(buyerTakes ? trade.makerOrderId() : trade.takerOrderId());
                 assertThat(buy.memberId()).isEqualTo(buyerTakes ? trade.takerMemberId() : trade.makerMemberId());
                 assertThat(sell.memberId()).isEqualTo(buyerTakes ? trade.makerMemberId() : trade.takerMemberId());
+                assertThat(buy.traderId()).isEqualTo(buyerTakes ? trade.takerTraderId() : trade.makerTraderId());
+                assertThat(sell.traderId()).isEqualTo(buyerTakes ? trade.makerTraderId() : trade.takerTraderId());
                 for (TradeRecord record : List.of(buy, sell)) {
                     assertThat(record.tradeId()).isEqualTo("PTX-" + trade.sequence());
                     assertThat(record.quantity()).isEqualTo(trade.quantity());
