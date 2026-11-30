@@ -4,7 +4,13 @@ import io.github.ahmedberrada.lob.core.Side;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Transaction reports (MiFIR art. 26, RTS 22) of the venue's trades, for its members that are not investment firms
@@ -20,6 +26,10 @@ import java.util.List;
  * makers, its trading capacity, the short-selling indicator, waivers and the other fields a member supplies. Some of
  * these are mandatory in ESMA's schema: a document is a draft that becomes a valid report once the member's data is
  * added.
+ *
+ * <p>A report sent is cancelled by its transaction reference number, which the journal alone forms (TR-001), so the
+ * same journals always give the same one; it is corrected by its cancellation and a new report from corrected
+ * reference data (TR-006, TR-007).
  */
 final class TransactionReports {
 
@@ -61,9 +71,113 @@ final class TransactionReports {
      *                                  other than 0 has none (TR-005)
      */
     static String document(List<TradeRecord> records, ReportingData data) {
-        int reports = 0;
+        return wrap(reports(records, data).values().stream().map(Report::xml).toList());
+    }
+
+    /**
+     * The cancellation of the reports these references name (TR-006), as the journals and the reference data as
+     * submitted gave them; with corrected reference data, each cancellation followed by the report anew (TR-007). In
+     * the order of the trades, whatever the order of the list (TR-004).
+     *
+     * @param references the lines of the list: one transaction reference number per line, blank lines and lines
+     *                   starting with {@code #} ignored, as is a byte order mark before the first
+     * @param corrected  the corrected reference data, or null for cancellations only
+     * @throws IllegalArgumentException if a line names no report of the submitted data, a reference is listed twice,
+     *                                  or the list names none; never repeating a line that is not a reference
+     */
+    static String cancellations(List<TradeRecord> records, ReportingData submitted, ReportingData corrected,
+            List<String> references) {
+        Map<String, Report> sent = reports(records, submitted);
+        Map<String, Integer> listed = new HashMap<>();
+        String form = Pattern.quote(submitted.symbol()) + "[0-9]{19}[BS]";
+        for (int i = 0; i < references.size(); i++) {
+            String reference = entry(references, i);
+            if (reference.isEmpty()) {
+                continue;
+            }
+            int line = i + 1;
+            if (!sent.containsKey(reference)) {
+                throw new IllegalArgumentException("references line " + line + ": "
+                        + (reference.matches(form) ? reference : "this line") + " is not the transaction reference "
+                        + "number of a report of these journals and reporting data (TR-006)");
+            }
+            Integer first = listed.putIfAbsent(reference, line);
+            if (first != null) {
+                throw new IllegalArgumentException("references line " + line + ": " + reference + " is already "
+                        + "listed on line " + first + " (TR-006)");
+            }
+        }
+        if (listed.isEmpty()) {
+            throw new IllegalArgumentException("the references list no transaction reference number (TR-006)");
+        }
+        Map<String, Report> anew = corrected == null ? Map.of() : reports(records, corrected);
+        List<String> blocks = new ArrayList<>();
+        for (Report report : sent.values()) {
+            if (listed.containsKey(report.reference())) {
+                blocks.add(cancellation(report));
+                Report again = anew.get(report.reference());
+                if (again != null) {                     // none if the member is now marked an investment firm
+                    blocks.add(again.xml());
+                }
+            }
+        }
+        return wrap(blocks);
+    }
+
+    /**
+     * The records whose reports these references name, in their order: those a cancellation or correction is about,
+     * whatever else the journals hold (TR-006, TR-007).
+     */
+    static List<TradeRecord> listed(List<TradeRecord> records, List<String> references) {
+        Set<String> listed = new HashSet<>();
+        for (int i = 0; i < references.size(); i++) {
+            listed.add(entry(references, i));
+        }
+        return records.stream()
+                .filter(r -> listed.contains(tradeCode(r) + (r.side() == Side.BUY ? "B" : "S")))
+                .toList();
+    }
+
+    /**
+     * Line {@code i} of a references list, stripped: empty if blank or a comment. A byte order mark before the first
+     * line, which some editors write in UTF-8, is not part of it.
+     */
+    private static String entry(List<String> references, int i) {
+        String line = references.get(i);
+        if (i == 0 && line.startsWith("\uFEFF")) {
+            line = line.substring(1);
+        }
+        line = line.strip();
+        return line.startsWith("#") ? "" : line;
+    }
+
+    /** A report as written: its reference, executing and submitting entities (TR-006), and its XML. */
+    private record Report(String reference, String executingEntity, String submittingEntity, String xml) {
+    }
+
+    /** RTS 22 field 1 {@code CANC}: the reference, executing and submitting entities of the report sent (TR-006). */
+    private static String cancellation(Report report) {
+        return "    <Tx>\n      <Cxl>\n"
+                + "        <TxId>" + report.reference() + "</TxId>\n"
+                + "        <ExctgPty>" + report.executingEntity() + "</ExctgPty>\n"
+                + "        <SubmitgPty>" + report.submittingEntity() + "</SubmitgPty>\n"
+                + "      </Cxl>\n    </Tx>\n";
+    }
+
+    /** The document of these transactions; none, not an empty one, without any (TR-003). */
+    private static String wrap(List<String> blocks) {
+        if (blocks.isEmpty()) {
+            return "";
+        }
         StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
                 .append("<Document xmlns=\"").append(NAMESPACE).append("\">\n  <FinInstrmRptgTxRpt>\n");
+        blocks.forEach(xml::append);
+        return xml.append("  </FinInstrmRptgTxRpt>\n</Document>\n").toString();
+    }
+
+    /** The new reports of these records by reference, in their order (TR-001, TR-003, TR-005). */
+    private static Map<String, Report> reports(List<TradeRecord> records, ReportingData data) {
+        Map<String, Report> reports = new LinkedHashMap<>();
         for (TradeRecord record : records) {
             ReportingData.Member member = data.members().get(record.memberId());
             if (member == null) {
@@ -78,9 +192,9 @@ final class TransactionReports {
             String other = data.ccpLei().map(lei -> party(lei, null)).orElse(party(null, data.mic()));
             boolean buys = record.side() == Side.BUY;
             String trade = tradeCode(record);
-            reports++;
-            xml.append("    <Tx>\n      <New>\n")
-                    .append("        <TxId>").append(trade).append(buys ? "B" : "S").append("</TxId>\n")
+            String reference = trade + (buys ? "B" : "S");
+            StringBuilder xml = new StringBuilder("    <Tx>\n      <New>\n")
+                    .append("        <TxId>").append(reference).append("</TxId>\n")
                     .append("        <ExctgPty>").append(member.lei()).append("</ExctgPty>\n")
                     .append("        <InvstmtPtyInd>false</InvstmtPtyInd>\n")
                     .append("        <SubmitgPty>").append(data.venueLei()).append("</SubmitgPty>\n")
@@ -102,11 +216,9 @@ final class TransactionReports {
                 xml.append("        <ExctgPrsn>").append(withinFirm(trader)).append("</ExctgPrsn>\n");
             }
             xml.append("      </New>\n    </Tx>\n");
+            reports.put(reference, new Report(reference, member.lei(), data.venueLei(), xml.toString()));
         }
-        if (reports == 0) {
-            return "";                                           // nothing to report: no document, not an empty one
-        }
-        return xml.append("  </FinInstrmRptgTxRpt>\n</Document>\n").toString();
+        return reports;
     }
 
     /**

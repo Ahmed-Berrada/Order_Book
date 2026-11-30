@@ -89,7 +89,8 @@ def main(argv: Optional[List[str]] = None, stdout: TextIO = sys.stdout, stderr: 
     parser.add_argument("--records", help="order records from lob-records, for the order-to-trade ratio")
     parser.add_argument("--bucket", type=int, default=60, help="bucket length in seconds (default 60)")
     parser.add_argument("--alerts", action="store_true",
-                        help="add market-abuse indicators (wash trades, spoofing, excessive cancellation); needs --records")
+                        help="add market-abuse indicators (wash trades, spoofing, excessive cancellation, marking the "
+                             "close, momentum ignition); needs --records")
     parser.add_argument("--json", action="store_true", help="print JSON instead of Markdown")
     try:
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
