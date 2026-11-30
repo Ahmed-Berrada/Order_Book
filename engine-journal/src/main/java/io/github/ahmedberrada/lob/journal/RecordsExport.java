@@ -51,10 +51,10 @@ import java.util.StringJoiner;
  */
 public final class RecordsExport {
 
-    /** The columns, in order. */
+    /** The columns, in order. The trader columns come last: they were added with traders (MB-005). */
     public static final String HEADER = "timestamp_utc,instrument,command_sequence,event_sequence,member_id,order_id,"
             + "record,side,order_type,time_in_force,price_ticks,quantity,counterparty_order_id,"
-            + "counterparty_member_id,detail";
+            + "counterparty_member_id,detail,trader_id,counterparty_trader_id";
 
     private RecordsExport() {
     }
@@ -131,9 +131,9 @@ public final class RecordsExport {
             case StopTriggered e -> row.order(e.orderId()).record("STOP_TRIGGERED");
             case OrderReplenished e -> row.order(e.orderId()).record("ICEBERG_REPLENISHED").side(e.side().name())
                     .price(e.priceTicks()).quantity(e.displayedQuantity());
-            case TradeExecuted e -> row.member(e.takerMemberId()).order(e.takerOrderId()).record("TRADE")
-                    .side(e.aggressorSide().name()).price(e.priceTicks()).quantity(e.quantity())
-                    .counterparty(e.makerOrderId(), e.makerMemberId());
+            case TradeExecuted e -> row.party(e.takerMemberId(), e.takerTraderId()).order(e.takerOrderId())
+                    .record("TRADE").side(e.aggressorSide().name()).price(e.priceTicks()).quantity(e.quantity())
+                    .counterparty(e.makerOrderId(), e.makerMemberId(), e.makerTraderId());
             case PhaseChanged e -> row.record("PHASE_CHANGED").detail(e.from() + " to " + e.to());
             case PhaseChangeRejected e -> row.record("PHASE_CHANGE_REJECTED").detail(e.reason().name());
             case AuctionPriceDetermined e -> row.record("AUCTION_PRICE").price(e.priceTicks()).quantity(e.volume());
@@ -144,16 +144,16 @@ public final class RecordsExport {
             case MemberSuspended e -> row.member(e.memberId()).record("MEMBER_SUSPENDED")
                     .quantity(e.cancelledOrders());
             case MemberResumed e -> row.member(e.memberId()).record("MEMBER_RESUMED");
-            case MassCancelled e -> row.member(e.memberId()).record("MASS_CANCELLED")
+            case MassCancelled e -> row.party(e.memberId(), e.traderId()).record("MASS_CANCELLED")
                     .side(e.side() == null ? "BOTH" : e.side().name()).quantity(e.cancelledOrders());
             case MemberCommandRejected e -> row.member(e.memberId()).record("MEMBER_COMMAND_REJECTED")
                     .detail(e.reason().name());
-            case TraderLimitsChanged e -> row.member(e.memberId()).record("TRADER_LIMITS_CHANGED")
+            case TraderLimitsChanged e -> row.party(e.memberId(), e.traderId()).record("TRADER_LIMITS_CHANGED")
                     .detail(e.limits().toString());
-            case TraderSuspended e -> row.member(e.memberId()).record("TRADER_SUSPENDED")
+            case TraderSuspended e -> row.party(e.memberId(), e.traderId()).record("TRADER_SUSPENDED")
                     .quantity(e.cancelledOrders());
-            case TraderResumed e -> row.member(e.memberId()).record("TRADER_RESUMED");
-            case TraderCommandRejected e -> row.member(e.memberId()).record("TRADER_COMMAND_REJECTED")
+            case TraderResumed e -> row.party(e.memberId(), e.traderId()).record("TRADER_RESUMED");
+            case TraderCommandRejected e -> row.party(e.memberId(), e.traderId()).record("TRADER_COMMAND_REJECTED")
                     .detail(e.reason().name());
         }
         return row.toString();
@@ -161,7 +161,7 @@ public final class RecordsExport {
 
     /** One line of the export. */
     private static final class Row {
-        private final String[] fields = new String[15];
+        private final String[] fields = new String[17];
 
         Row(String symbol, JournalEntry entry, long eventSequence) {
             fields[0] = Instant.EPOCH.plus(entry.timestampMicros(), ChronoUnit.MICROS).toString();
@@ -169,10 +169,17 @@ public final class RecordsExport {
             fields[2] = Long.toString(entry.sequence());
             fields[3] = Long.toString(eventSequence);
             fields[4] = Long.toString(entry.memberId());
+            fields[15] = Long.toString(entry.traderId());
         }
 
+        /** A record about a member itself: trader 0. */
         Row member(long id) {
-            fields[4] = Long.toString(id);
+            return party(id, 0);
+        }
+
+        Row party(long memberId, long traderId) {
+            fields[4] = Long.toString(memberId);
+            fields[15] = Long.toString(traderId);
             return this;
         }
 
@@ -211,9 +218,10 @@ public final class RecordsExport {
             return this;
         }
 
-        Row counterparty(long orderId, long memberId) {
+        Row counterparty(long orderId, long memberId, long traderId) {
             fields[12] = Long.toString(orderId);
             fields[13] = Long.toString(memberId);
+            fields[16] = Long.toString(traderId);
             return this;
         }
 

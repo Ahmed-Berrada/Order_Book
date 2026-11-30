@@ -50,6 +50,7 @@ import io.github.ahmedberrada.lob.core.TradeExecuted;
 import io.github.ahmedberrada.lob.core.TraderCommandRejected;
 import io.github.ahmedberrada.lob.core.TraderLimitsChanged;
 import io.github.ahmedberrada.lob.core.TraderResumed;
+import io.github.ahmedberrada.lob.core.TraderState;
 import io.github.ahmedberrada.lob.core.TraderSuspended;
 import io.github.ahmedberrada.lob.core.TradingPhase;
 import io.github.ahmedberrada.lob.core.VolatilityInterruption;
@@ -72,9 +73,14 @@ import java.util.List;
 final class Codec {
 
     static final int MAGIC = 0x4C4F424A;            // "LOBJ"
-    static final short FORMAT_VERSION = 9;
-    /** The oldest version this reader reads: 9 only adds codes to 8. */
+    static final short FORMAT_VERSION = 10;
+    /**
+     * The oldest version this reader reads: 9 only adds codes to 8, and 10 adds codes and a trailing trader to
+     * records, which a record without one reads as trader 0. Snapshots are read by their own version.
+     */
     static final short OLDEST_READABLE_VERSION = 8;
+    /** The first version with traders (MB-005). */
+    static final short TRADERS_VERSION = 10;
 
     enum Kind {
         COMMANDS(1), EVENTS(2), SNAPSHOT(3);
@@ -90,6 +96,10 @@ final class Codec {
     }
 
     record StoredSnapshot(long lastCommandSequence, EngineSnapshot state) {
+    }
+
+    /** A header and the version it was written with: a snapshot's layout depends on it. */
+    private record VersionedHeader(Header header, short version) {
     }
 
     private Codec() {
@@ -121,6 +131,10 @@ final class Codec {
     }
 
     private static Header readHeader(DataInputStream in) throws IOException {
+        return readHeaderWithVersion(in).header();
+    }
+
+    private static VersionedHeader readHeaderWithVersion(DataInputStream in) throws IOException {
         if (in.readInt() != MAGIC) {
             throw new JournalCorruptedException("not a journal file: bad magic number");
         }
@@ -152,7 +166,7 @@ final class Codec {
         } catch (IllegalArgumentException e) {
             throw new JournalCorruptedException("invalid instrument in header: " + e.getMessage());
         }
-        return new Header(kind, instrument);
+        return new VersionedHeader(new Header(kind, instrument), version);
     }
 
     // ---- commands ---------------------------------------------------------------------------------
@@ -240,6 +254,7 @@ final class Codec {
                     out.writeLong(resume.traderId());
                 }
             }
+            out.writeLong(entry.traderId());
         });
     }
 
@@ -270,7 +285,8 @@ final class Codec {
             if (memberId < 0) {
                 throw new JournalCorruptedException("negative member ID " + memberId);
             }
-            return new JournalEntry(sequence, timestamp, command, memberId);
+            long traderId = readTrader(in, memberId);
+            return new JournalEntry(sequence, timestamp, command, memberId, traderId);
         });
     }
 
@@ -285,6 +301,7 @@ final class Codec {
             for (Event event : batch.events()) {
                 writeEvent(out, event);
             }
+            out.writeLong(batch.traderId());
         });
     }
 
@@ -301,7 +318,8 @@ final class Codec {
             for (int i = 0; i < count; i++) {
                 events.add(readEvent(in));
             }
-            return new EventBatch(commandSequence, timestamp, events, memberId);
+            long traderId = readTrader(in, memberId);
+            return new EventBatch(commandSequence, timestamp, events, memberId, traderId);
         });
     }
 
@@ -319,7 +337,7 @@ final class Codec {
                 out.writeByte(rejectCode(e.reason()));
             }
             case TradeExecuted e -> {
-                out.writeByte(3);
+                out.writeByte(21);
                 out.writeLong(e.sequence());
                 out.writeLong(e.takerOrderId());
                 out.writeLong(e.makerOrderId());
@@ -330,6 +348,8 @@ final class Codec {
                 out.writeLong(e.makerRemainingQuantity());
                 out.writeLong(e.takerMemberId());
                 out.writeLong(e.makerMemberId());
+                out.writeLong(e.takerTraderId());
+                out.writeLong(e.makerTraderId());
             }
             case OrderRested e -> {
                 out.writeByte(4);
@@ -404,11 +424,12 @@ final class Codec {
                 out.writeLong(e.cancelledOrders());
             }
             case MassCancelled e -> {
-                out.writeByte(20);
+                out.writeByte(26);
                 out.writeLong(e.sequence());
                 out.writeLong(e.memberId());
                 out.writeByte(e.side() == null ? 0 : sideCode(e.side()));
                 out.writeLong(e.cancelledOrders());
+                out.writeLong(e.traderId());
             }
             case MemberResumed e -> {
                 out.writeByte(18);
@@ -503,10 +524,15 @@ final class Codec {
             case 18 -> new MemberResumed(in.readLong(), in.readLong());
             case 19 -> new MemberCommandRejected(in.readLong(), in.readLong(), readRejectReason(in));
             case 20 -> new MassCancelled(in.readLong(), in.readLong(), readOptionalSide(in), in.readLong());
+            case 21 -> new TradeExecuted(in.readLong(), in.readLong(), in.readLong(), readSide(in),
+                    in.readLong(), in.readLong(), in.readLong(), in.readLong(), in.readLong(), in.readLong(),
+                    in.readLong(), in.readLong());
             case 22 -> new TraderLimitsChanged(in.readLong(), in.readLong(), in.readLong(), readLimits(in));
             case 23 -> new TraderSuspended(in.readLong(), in.readLong(), in.readLong(), in.readLong());
             case 24 -> new TraderResumed(in.readLong(), in.readLong(), in.readLong());
             case 25 -> new TraderCommandRejected(in.readLong(), in.readLong(), in.readLong(), readRejectReason(in));
+            case 26 -> new MassCancelled(in.readLong(), in.readLong(), readOptionalSide(in), in.readLong(),
+                    in.readLong());
             default -> throw new JournalCorruptedException("unknown event type " + type);
         };
     }
@@ -532,6 +558,7 @@ final class Codec {
                 writeSelfTrade(out, order.selfTrade());
                 out.writeBoolean(order.day());
                 out.writeLong(order.memberId());
+                out.writeLong(order.traderId());
             }
             out.writeLong(state.lastTradePriceTicks());
             out.writeInt(state.parkedStops().size());
@@ -543,6 +570,7 @@ final class Codec {
                 out.writeLong(stop.quantity());
                 writeSelfTrade(out, stop.selfTrade());
                 out.writeLong(stop.memberId());
+                out.writeLong(stop.traderId());
             }
             out.writeByte(phaseCode(state.phase()));
             out.writeLong(state.referencePriceTicks());
@@ -557,12 +585,22 @@ final class Codec {
                 out.writeBoolean(member.suspended());
                 out.writeLong(member.netPosition());
             }
+            out.writeInt(state.traders().size());
+            for (TraderState trader : state.traders()) {
+                out.writeLong(trader.memberId());
+                out.writeLong(trader.traderId());
+                writeLimits(out, trader.limits());
+                out.writeBoolean(trader.suspended());
+                out.writeLong(trader.netPosition());
+            }
         });
     }
 
     static StoredSnapshot decodeSnapshot(byte[] payload) throws JournalCorruptedException {
         return decode(payload, in -> {
-            Header header = readHeader(in);
+            VersionedHeader versioned = readHeaderWithVersion(in);
+            Header header = versioned.header();
+            boolean withTraders = versioned.version() >= TRADERS_VERSION;
             if (header.kind() != Kind.SNAPSHOT) {
                 throw new JournalCorruptedException("not a snapshot: " + header.kind());
             }
@@ -576,7 +614,8 @@ final class Codec {
             List<RestingOrder> orders = new ArrayList<>(Math.min(count, 1 << 16));
             for (int i = 0; i < count; i++) {
                 orders.add(new RestingOrder(in.readLong(), readSide(in), in.readLong(), in.readLong(), readBoolean(in),
-                        in.readLong(), in.readLong(), readSelfTrade(in), readBoolean(in), in.readLong()));
+                        in.readLong(), in.readLong(), readSelfTrade(in), readBoolean(in), in.readLong(),
+                        withTraders ? in.readLong() : 0));
             }
             long lastTradePrice = in.readLong();
             int stopCount = in.readInt();
@@ -586,7 +625,7 @@ final class Codec {
             List<ParkedStop> stops = new ArrayList<>(Math.min(stopCount, 1 << 16));
             for (int i = 0; i < stopCount; i++) {
                 stops.add(new ParkedStop(in.readLong(), readSide(in), in.readLong(), in.readLong(), in.readLong(),
-                        readSelfTrade(in), in.readLong()));
+                        readSelfTrade(in), in.readLong(), withTraders ? in.readLong() : 0));
             }
             TradingPhase phase = readPhase(in);
             long referencePrice = in.readLong();
@@ -600,9 +639,31 @@ final class Codec {
                         in.readLong(), in.readLong(), in.readLong(), in.readLong(), in.readLong()),
                         readBoolean(in), in.readLong()));
             }
+            int traderCount = withTraders ? in.readInt() : 0;
+            if (traderCount < 0) {
+                throw new JournalCorruptedException("negative trader count " + traderCount);
+            }
+            List<TraderState> traders = new ArrayList<>(Math.min(traderCount, 1 << 16));
+            for (int i = 0; i < traderCount; i++) {
+                traders.add(new TraderState(in.readLong(), in.readLong(), readLimits(in), readBoolean(in),
+                        in.readLong()));
+            }
             return new StoredSnapshot(lastCommandSequence, new EngineSnapshot(header.instrument(), nextOrderId,
-                    nextSequence, orders, lastTradePrice, stops, phase, referencePrice, members));
+                    nextSequence, orders, lastTradePrice, stops, phase, referencePrice, members, traders));
         });
+    }
+
+    /**
+     * The trader that ends a version 10 record, or 0 for a record written before (MB-005): a remainder of 1 to 7
+     * bytes is left for the trailing-bytes check. A negative trader, or a trader other than 0 of member 0, is
+     * corruption.
+     */
+    private static long readTrader(DataInputStream in, long memberId) throws IOException {
+        long traderId = in.available() >= Long.BYTES ? in.readLong() : 0;
+        if (traderId < 0 || (memberId == 0 && traderId != 0)) {
+            throw new JournalCorruptedException("invalid trader " + traderId + " of member " + memberId);
+        }
+        return traderId;
     }
 
     /** The five limits of RK-001, as a trader's limits are written (RK-009). */
