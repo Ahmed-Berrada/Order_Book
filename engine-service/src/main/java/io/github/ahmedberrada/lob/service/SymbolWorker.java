@@ -86,6 +86,8 @@ final class SymbolWorker implements AutoCloseable {
     private volatile boolean instrumentDone;
     /** A report failed: no later group is reported to the listeners, which would see a gap (ADR-0026). */
     private volatile boolean reportingFailed;
+    /** Snapshots that did not reach the standby, as far as logged (RS-018). */
+    private long snapshotFailuresLogged;
 
     SymbolWorker(JournaledEngine engine, int queueCapacity) {
         this(engine, queueCapacity, List.of());
@@ -233,6 +235,15 @@ final class SymbolWorker implements AutoCloseable {
     /** Device flushes of the instrument's command journal so far (for metrics, ADR-0020). */
     long flushes() {
         return engine.flushes();
+    }
+
+    /** Snapshots stored by the standby, and those that failed to reach it (for metrics, RS-018). */
+    long snapshotsReplicated() {
+        return engine.snapshotsReplicated();
+    }
+
+    long snapshotReplicationFailures() {
+        return engine.snapshotReplicationFailures();
     }
 
     private void observe(EventBatch batch, long nanos) {
@@ -410,6 +421,12 @@ final class SymbolWorker implements AutoCloseable {
             stateUnknown = true;
             halt(e);
             return e;
+        }
+        long snapshotFailures = engine.snapshotReplicationFailures();
+        if (snapshotFailures > snapshotFailuresLogged) {    // the instrument goes on; failover would replay more
+            snapshotFailuresLogged = snapshotFailures;
+            LOG.log(System.Logger.Level.WARNING, "Instrument " + symbol + ": a snapshot did not reach the standby, "
+                    + "which keeps an older one (RS-018)", engine.snapshotReplicationFailure());
         }
         if (engine.flushes() > before) {
             try {

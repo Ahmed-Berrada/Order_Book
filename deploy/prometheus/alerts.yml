@@ -33,3 +33,9 @@ groups:
         annotations:
           summary: "{{ $labels.symbol }} was interrupted by the volatility band: an operator must end the call phase"
           runbook: "docs/operations/runbook.md#a-volatility-interruption"
+      - alert: SnapshotNotReplicated
+        expr: increase(lob_replication_snapshot_failures_total[30m]) > 0
+        labels: {severity: warn}
+        annotations:
+          summary: "{{ $labels.symbol }}: a snapshot did not reach the standby; a failover would replay more (RS-018)"
+          runbook: "docs/operations/runbook.md#a-snapshot-does-not-reach-the-standby"
