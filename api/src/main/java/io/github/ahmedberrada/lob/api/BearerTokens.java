@@ -32,8 +32,8 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 
 /**
  * Bearer tokens from an OpenID Connect provider (AC-014): a signed JWT the venue checks (signature, issuer, audience,
- * expiry), whose roles and member become the same authorities a configured user has, so that every rule of access
- * (AC-004, AC-005) applies to it unchanged.
+ * expiry), whose roles, member and trader become the same authorities a configured user has, so that every rule of
+ * access (AC-004, AC-005, AC-016) applies to it unchanged.
  */
 final class BearerTokens {
 
@@ -106,9 +106,12 @@ final class BearerTokens {
                         : OAuth2TokenValidatorResult.failure(error("the token is not for this venue's audience"))));
     }
 
-    /** From a checked token to the venue's authorities; a token whose roles the venue cannot read is refused. */
+    /**
+     * From a checked token to the venue's authorities; a token whose roles the venue cannot read is refused, and so is
+     * one naming a trader that is not configured under its member (AC-016).
+     */
     static Converter<Jwt, AbstractAuthenticationToken> converter(LobProperties.OidcProperties oidc,
-            java.util.Set<Long> members) {
+            java.util.Set<Long> members, java.util.Map<Long, java.util.Set<Long>> traders) {
         return jwt -> {
             List<LobProperties.Role> roles = new ArrayList<>();
             Object claim = jwt.getClaims().get(oidc.rolesClaim());
@@ -130,9 +133,15 @@ final class BearerTokens {
             if (member > 0 && !roles.contains(LobProperties.Role.ADMIN) && !members.contains(member)) {
                 throw refused("the token's member is not a member of the venue");      // AC-015
             }
+            Object traderClaim = jwt.getClaims().get(oidc.traderClaim());
+            long trader = traderClaim == null ? 0 : member(traderClaim, "the trader claim is not a trader ID");
+            if (trader > 0 && (roles.contains(LobProperties.Role.ADMIN) || !roles.contains(LobProperties.Role.MEMBER)
+                    || !traders.getOrDefault(member, java.util.Set.of()).contains(trader))) {
+                throw refused("the token's trader is not a trader of its member");     // AC-016
+            }
             Collection<GrantedAuthority> authorities;
             try {
-                authorities = SecurityConfiguration.authorities(jwt.getSubject(), roles, member);
+                authorities = SecurityConfiguration.authorities(jwt.getSubject(), roles, member, trader);
             } catch (IllegalStateException e) {
                 throw refused("a MEMBER token needs a member ID");
             }
@@ -144,9 +153,14 @@ final class BearerTokens {
         if (claim == null) {
             return 0;
         }
+        return member(claim, "the member claim is not a member ID");
+    }
+
+    /** A positive ID from a claim; its value is never echoed (AC-014). */
+    private static long member(Object claim, String refusal) {
         String text = String.valueOf(claim);
         if (!text.matches("[1-9][0-9]{0,17}")) {
-            throw refused("the member claim is not a member ID");     // its value never echoed (AC-014)
+            throw refused(refusal);
         }
         return Long.parseLong(text);
     }

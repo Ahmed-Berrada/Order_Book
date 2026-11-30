@@ -22,6 +22,8 @@ class VenueConfiguration {
     @Bean(destroyMethod = "close")
     MatchingService matchingService(LobProperties properties, ObjectProvider<MeterRegistry> registry)
             throws IOException {
+        properties.traderIds();                 // AC-016: a trader configured twice under its member stops the venue
+        properties.fixMemberIds();              // and so does a CompID configured twice
         MeterRegistry meters = registry.getIfAvailable();
         return MatchingService.start(properties.dataDirectory(), properties.instrumentConfigs(),
                 new JournalOptions(properties.fsync(), properties.snapshotInterval(),

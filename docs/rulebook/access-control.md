@@ -7,7 +7,7 @@ Every rule ID is cited by tests through `@Rulebook("AC-xxx")`.
 
 Terms used below:
 - **Principal**: a configured user (REST) or session (FIX), with a name, a secret and, for a member, the
-  member it acts for.
+  member it acts for and, for a trader of a member, that trader (MB-005).
 - **Role**: `READ` (queries), `MEMBER` (order entry for its own member), `ADMIN` (the operator).
 
 ## Authentication
@@ -49,8 +49,9 @@ token cannot be guessed.
 
 **AC-004: Roles.** A `READ` principal may query instruments, books, order status and the market-data feed. A
 `MEMBER` may also enter, replace and cancel orders, for its own member only. An `ADMIN` may do everything: set
-the trading phase, set a member's limits, suspend and resume a member (the kill switch), and act for any
-member. A request above the caller's role is answered `403`.
+the trading phase, set a member's limits, suspend and resume a member (the kill switch), set a trader's limits,
+suspend and resume a trader (its kill switch), and act for any member. A request above the caller's role is
+answered `403`.
 
 **AC-005: Member binding.** A `MEMBER` principal's orders are entered for the member configured for it. The
 `X-Member-Id` header may be omitted, or must name that member; another member is answered `403`. An `ADMIN`
@@ -60,6 +61,24 @@ that names a member acts for it, and without the header acts as the operator (me
 operator. A `MEMBER` user whose `member-id` is not one of them makes the venue refuse to start; a `MEMBER` token
 naming one is answered `401`; an `X-Member-Id` header naming one is answered `400`, from any caller and with security
 off too. A FIX session acts for the member its CompID is provisioned under, as before (MB-001).
+
+**AC-016: Principals bound to a trader.** A member's traders are configured under it
+(`lob.members[i].traders`), each with a positive ID unique within the member, and act through their own principals:
+- a user with `trader-id` acts for that trader of its `member-id`, and a token for the trader in its trader claim
+  (`lob.security.oidc.trader-claim`, `lob_trader` by default); without either, a principal acts for its member itself,
+  trader `0`;
+- a FIX session listed under a trader (`lob.members[i].traders[j].fix-comp-ids`) acts for that trader, and one listed
+  under the member for the member itself; one session per trader, and all of a member's sessions share its self-trade
+  group (SP-001), so they never trade with each other;
+- the `X-Trader-Id` header may be omitted by a `MEMBER` principal, or must name its own trader; anything else is
+  answered `403`. An `ADMIN` naming a member may name one of its configured traders; a trader the member does not have,
+  or a trader without a member, is answered `400`.
+
+The venue refuses to start if a member lists a trader ID twice, if a FIX CompID is configured twice anywhere in
+`lob.members`, if a user's `trader-id` is not a trader of its `member-id`, or if a user with a `trader-id` is not a
+`MEMBER` user (an `ADMIN` or a `READ` user acts for no trader). A token naming a trader that is not configured under
+its member, or naming one without being a `MEMBER` token, is answered `401`. Only an `ADMIN` sets a trader's limits
+or suspends and resumes it (AC-004), and only for a configured trader: another is answered `404`.
 
 **AC-006: Failures are logged.** A failed authentication is logged with the user name and the source address,
 never with a secret.

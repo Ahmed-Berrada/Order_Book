@@ -31,7 +31,8 @@ class FixConfiguration {
         LobProperties.FixProperties fix = properties.fix();
         Path store = fix.storeDirectory() != null ? fix.storeDirectory() : properties.dataDirectory().resolve("fix");
         FixGatewayConfig config = new FixGatewayConfig(fix.bindAddress(), fix.port(), fix.senderCompId(),
-                fix.members(), fix.dropCopySessions(), store, fix.selfTradeMode(), properties.fixMemberIds());
+                fix.members(), fix.dropCopySessions(), store, fix.selfTradeMode(), properties.fixMemberIds(),
+                properties.fixTraderIds());
         return FixGateway.start(service, config, throttled(authenticator(properties, config), logins), tls(fix.tls()));
     }
 

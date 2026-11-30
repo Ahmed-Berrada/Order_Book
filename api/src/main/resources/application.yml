@@ -23,6 +23,9 @@ spring:
 #   lob.security.oidc.audience: lob-venue            (required with an issuer)
 #   lob.security.oidc.jwk-set-uri: https://idp.example.com/realms/venue/protocol/openid-connect/certs  (required)
 #   lob.security.oidc.roles-claim / member-claim: lob_roles / lob_member
+#   lob.security.oidc.trader-claim: lob_trader       (the trader of its member a MEMBER token acts for, AC-016)
+# A user acts for a trader of its member with trader-id (AC-016):
+#   lob.security.users[i]: {name: t7, password: "{bcrypt}...", roles: [MEMBER], member-id: 1, trader-id: 7}
 lob:
   data-directory: ${LOB_DATA_DIR:./data}
   queue-capacity: 10000
@@ -86,6 +89,16 @@ lob:
   #     throttle:
   #       messages-per-second: 5000
   #       max-order-to-trade-ratio: 0
+  #     # Its traders (MB-005): short codes unique within the member; the member itself is trader 0. Each has its
+  #     # own FIX sessions (also listed in lob.fix.members) and its own limits, which narrow the member's (RK-009).
+  #     traders:
+  #       - id: 7
+  #         name: desk-7
+  #         fix-comp-ids: [MEMBER1_T7]
+  #         limits:
+  #           max-order-quantity: 500
+  #           max-open-orders: 50
+  #           max-net-position: 2000
 
 # Operations (docs/operations/observability.md). Health is open (status only); metrics need the READ role.
 management:

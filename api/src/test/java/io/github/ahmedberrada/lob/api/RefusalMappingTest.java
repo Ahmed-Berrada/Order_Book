@@ -53,7 +53,7 @@ class RefusalMappingTest {
     }
 
     private MvcTestResult placeOrderFailingWith(Throwable failure) {
-        when(service.submit(anyString(), any(), anyLong(), any())).thenReturn(CompletableFuture.failedFuture(failure));
+        when(service.submit(anyString(), any(), anyLong(), anyLong(), any())).thenReturn(CompletableFuture.failedFuture(failure));
         return mvc.post().uri("/api/v1/instruments/AAPL/orders").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"side\":\"BUY\",\"type\":\"MARKET\",\"quantity\":1}").exchange();
     }
