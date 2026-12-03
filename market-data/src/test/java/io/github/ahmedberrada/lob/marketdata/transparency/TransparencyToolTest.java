@@ -88,6 +88,25 @@ class TransparencyToolTest {
     }
 
     @Test
+    @Rulebook({"TT-009", "TT-007"})
+    void aDatedChangeAppliesToTheTradesFromItsDateOnly() {
+        assertThat(run(arguments())).isZero();
+        String asPublished = out.toString(StandardCharsets.UTF_8);
+        assertThat(run(arguments("--from", "2026-12-03", "--large-in-scale", "2000000:MINUTES_60",
+                "--time-zone", "Europe/Paris", "--trading-day-end", "17:30"))).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo(asPublished);
+
+        // in force from the day of the trades: 1,500,000.00 is no longer large in scale
+        assertThat(run(arguments("--from", "2026-12-02", "--large-in-scale", "2000000:MINUTES_60"))).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8).lines().skip(1))
+                .containsExactly(
+                        "2026-12-02T15:00:00.000007Z,2026-12-02T15:00:00.000007Z,AAPL0000000000000000004,"
+                                + "ISIN,US0378331005,100.00,EUR,10,XLOB,",
+                        "2026-12-02T15:00:00.000008Z,2026-12-02T15:00:00.000008Z,AAPL0000000000000000006,"
+                                + "ISIN,US0378331005,100.00,EUR,15000,XLOB,");
+    }
+
+    @Test
     void withDefaultsEveryTradeIsPublishedAtOnceUnderItsSymbol() {
         assertThat(run("publications", directory.resolve("AAPL").toString(), "--tick-size", "0.01", "--mic", "XLOB"))
                 .isZero();
@@ -104,7 +123,11 @@ class TransparencyToolTest {
             "publications x --tick-size 0.01 --mic XLOB --time-zone Mars/Olympus",
             "publications x --tick-size 0.01 --mic XLOB --trading-day-end 1am",
             "publications x --tick-size 0.01 --mic XLOB --large-in-scale 10:MINUTES_90",
-            "publications x --tick-size 0.01 --mic XLOB --colour blue"})
+            "publications x --tick-size 0.01 --mic XLOB --colour blue",
+            "publications x --tick-size 0.01 --mic XLOB --from 2027-04-01 --from 2027-04-01",
+            "publications x --tick-size 0.01 --mic XLOB --from 2027-04-01 --from 2027-03-01",
+            "publications x --tick-size 0.01 --mic XLOB --from 2027-04-01 --isin US0378331005",
+            "publications x --tick-size 0.01 --mic XLOB --from April"})
     @Rulebook("TT-010")
     void aWrongCommandLineIsAUsageError(String line) {
         assertThat(run(line.isEmpty() ? new String[0] : line.split(" "))).isEqualTo(TransparencyTool.USAGE);

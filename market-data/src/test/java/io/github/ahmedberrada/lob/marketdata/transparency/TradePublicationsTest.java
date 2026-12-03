@@ -22,7 +22,9 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -109,6 +111,43 @@ class TradePublicationsTest {
             service.submit("AAPL", new LimitOrder(Side.BUY, 10_000, 1)).join();   // and the listener continues
             assertThat(publications.all("AAPL")).hasSize(3);
             assertThat(publications.all("MSFT")).isEmpty();
+        }
+    }
+
+    @Test
+    @Rulebook({"TT-007", "TT-004", "TT-006"})
+    void thresholdsChangedFromALaterDateKeepTheTimesAlreadyPublishedAcrossARestart() throws Exception {
+        long cursor;
+        try (MatchingService service = startService()) {
+            TradePublications publications = TradePublications.start(service, directory, POLICY);
+            trade(service);                                                   // 400,000.00 deferred to 11:00
+            cursor = publications.publishable("AAPL", Long.MIN_VALUE, TEN_AM + 10 * 60_000_000L, 1_000).next();
+        }
+        // recalibrated from the next day: 400,000.00 is no longer large in scale from then on
+        TransparencyPolicy recalibrated = POLICY.changedFrom(LocalDate.of(2026, 12, 3), TransparencyPolicyTest.CALENDAR,
+                Map.of("AAPL", LargeInScale.parse("500000:MINUTES_60")));
+        clock.set(TEN_AM + 20 * 60_000_000L);
+        try (MatchingService service = startService()) {
+            TradePublications publications = TradePublications.start(service, directory, recalibrated);
+            List<TradePublication> followed = publications.publishable("AAPL", cursor, TEN_AM + 3 * HOUR, 1_000)
+                    .publications();
+            assertThat(followed).singleElement().satisfies(large -> {
+                assertThat(large.quantity()).isEqualTo(4_000);
+                assertThat(large.publicationTimeMicros()).isEqualTo(TEN_AM + HOUR);   // as before the restart
+                assertThat(large.flags()).containsExactly("LRGS");
+            });
+
+            clock.set(TEN_AM + 24 * HOUR);                                    // a trade on the day of the change
+            service.submit("AAPL", new LimitOrder(Side.BUY, 10_000, 900)).join();
+            TradePublication after = publications.all("AAPL").getLast();
+            assertThat(after.quantity()).isEqualTo(900);
+            assertThat(publications.all("AAPL")).hasSize(3);
+            service.submit("AAPL", new LimitOrder(Side.SELL, 10_000, 4_000)).join();
+            service.submit("AAPL", new LimitOrder(Side.BUY, 10_000, 4_000)).join();
+            TradePublication large = publications.all("AAPL").getLast();
+            assertThat(large.quantity()).isEqualTo(4_000);
+            assertThat(large.flags()).isEmpty();                              // below the new threshold: at once
+            assertThat(large.publicationTimeMicros()).isEqualTo(TEN_AM + 24 * HOUR);
         }
     }
 

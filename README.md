@@ -494,7 +494,8 @@ AAPL-4,2026-11-26,2026-11-26T09:00:00.000001Z,AAPL,1,1,SELL,MAKER,18550,185.50,1
 Each trade is made public with its RTS 1 fields (MiFIR art. 6) on the feeds and on
 `GET /api/v1/instruments/{symbol}/trades`; a trade at or above an instrument's large-in-scale thresholds
 (`lob.transparency`) is flagged `LRGS` and published only 60 or 120 minutes later, or at the end of the trading day,
-by the venue's clock, even across a restart. `TransparencyTool publications` writes them from the journals, for
+by the venue's clock, even across a restart. Thresholds and the trading day change by dated versions (ESMA's annual
+recalibration), each trade keeping the settings in force at its time. `TransparencyTool publications` writes them from the journals, for
 audit. Rules: [post-trade transparency](docs/rulebook/post-trade-transparency.md); formats:
 [trade publications](docs/interfaces/trade-publications.md); design: [ADR-0029](docs/adr/0029-post-trade-transparency.md).
 

@@ -86,6 +86,19 @@ lob:
     #       - {minimum-value: "400000", deferral: MINUTES_60}
     #       - {minimum-value: "800000", deferral: MINUTES_120}
     #       - {minimum-value: "1500000", deferral: END_OF_DAY}
+    # Dated changes, in date order, such as ESMA's annual recalibration of the turnover bands. Each applies from the
+    # start of its date in the venue's time zone before it; a trade keeps the settings in force at its time, so a
+    # trade published, or due, before the change keeps its time. Never edit a change once in force, nor the settings
+    # above once a change follows them: add a change. What a change leaves out stays as before it.
+    # changes:
+    #   - effective-from: 2027-04-01
+    #     time-zone: Europe/Paris          # optional
+    #     trading-day-end: "17:30"         # optional
+    #     instruments:                     # each with all its new thresholds; ISIN and currency unchanged
+    #       - symbol: AAPL
+    #         large-in-scale:
+    #           - {minimum-value: "500000", deferral: MINUTES_60}
+    #           - {minimum-value: "1000000", deferral: MINUTES_120}
   # Members and their pre-trade limits per instrument (docs/rulebook/members-and-risk.md). A limit of 0 means
   # none. A FIX session in no member takes a member ID derived from its CompID.
   # members:

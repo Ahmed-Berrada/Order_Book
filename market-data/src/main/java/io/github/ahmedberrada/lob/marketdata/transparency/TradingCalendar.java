@@ -62,7 +62,7 @@ public record TradingCalendar(ZoneId zone, LocalTime dayEnd) {
         return Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L) * 1_000L);
     }
 
-    private static long micros(ZonedDateTime time) {
+    static long micros(ZonedDateTime time) {
         Instant instant = time.toInstant();
         return Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1_000_000L), instant.getNano() / 1_000);
     }
