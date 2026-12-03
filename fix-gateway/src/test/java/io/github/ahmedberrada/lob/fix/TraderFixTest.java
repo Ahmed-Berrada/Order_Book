@@ -46,10 +46,11 @@ class TraderFixTest {
     private FixTestClient trader7;
     private FixTestClient trader8;
     private FixTestClient beta;
+    private int port;
 
     @BeforeEach
     void connect() throws Exception {
-        int port = FixVenue.freePort();
+        port = FixVenue.freePort();
         service = MatchingService.start(directory.resolve("journals"), List.of(FixVenue.AAPL),
                 new JournalOptions(FsyncPolicy.OS, 0), TimeSource.system(), 1_000);
         gateway = FixGateway.start(service, new FixGatewayConfig("127.0.0.1", port, "LOB",
@@ -178,5 +179,44 @@ class TraderFixTest {
     private FixGatewayConfig config(List<String> sessions, Map<String, Long> members, Map<String, Long> traders) {
         return new FixGatewayConfig("127.0.0.1", 9_000, "LOB", sessions, List.of(), directory.resolve("store"),
                 SelfTradeMode.CANCEL_NEWEST, members, traders);
+    }
+
+    private static void awaitLoggedOut(FixTestClient client) throws InterruptedException {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (client.isLoggedOn()) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("still logged on");
+            }
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    @Rulebook("RK-015")
+    void aSuspendedSessionIsLoggedOutAndCannotLogOnUntilResumed() throws Exception {
+        trader7.send(Orders.limit("B-1", Side.BUY, "185.00", "5"));
+        trader7.next();
+        assertThat(gateway.owner("ALPHA_T7")).contains(new FixGateway.SessionOwner(ALPHA, 7));
+        assertThat(gateway.owner("ALPHA")).contains(new FixGateway.SessionOwner(ALPHA, 0));
+        assertThat(gateway.owner("NOBODY")).isEmpty();
+        assertThat(gateway.suspend("NOBODY")).isFalse();
+        assertThat(gateway.resume("NOBODY")).isFalse();
+        assertThat(gateway.isSuspended("NOBODY")).isFalse();
+
+        assertThat(gateway.suspend("ALPHA_T7")).isTrue();
+        awaitLoggedOut(trader7);
+        assertThat(gateway.isSuspended("ALPHA_T7")).isTrue();
+        assertThat(service.restingQuantity("AAPL", 1).join()).as("the gateway alone cancels nothing").isEqualTo(5);
+        trader7.close();
+        trader7 = new FixTestClient("ALPHA_T7", port, directory);
+        assertThat(trader7.tryLogon(1_000)).as("its Logon is rejected").isFalse();
+        trader8.send(Orders.limit("B-2", Side.BUY, "184.00", "1"));
+        assertThat(field(trader8.next(), ExecType.FIELD)).as("the member's other sessions trade on").isEqualTo("0");
+
+        assertThat(gateway.resume("ALPHA_T7")).isTrue();
+        trader7.close();
+        trader7 = new FixTestClient("ALPHA_T7", port, directory).logon();
+        trader7.send(Orders.limit("B-3", Side.BUY, "183.00", "1"));
+        assertThat(field(trader7.next(), ExecType.FIELD)).isEqualTo("0");
     }
 }

@@ -212,7 +212,8 @@ not have, is a `401`. From an `ADMIN`, a trader its member does not have, or a t
 (AC-016). A trader cancels and replaces only its own orders (MB-007), and its mass cancel cancels only its own
 (RK-013). Its orders are checked against its member's limits, then its own (RK-010): the reasons are the same, plus
 `TRADER_SUSPENDED`. A replace by the member itself of a trader's order is checked against that trader's limits and
-suspension too (RK-010). Restricted instruments, the credit limit and the throttles stay the member's.
+suspension too (RK-010). Restricted instruments stay the member's; the credit limit and the throttles are the member's,
+and a trader may also have its own (RK-014, OE-011).
 
 | Endpoint | Does |
 |---|---|
@@ -223,6 +224,18 @@ suspension too (RK-010). Restricted instruments, the credit limit and the thrott
 
 All four need `ADMIN`, and a trader not configured under the member is a `404`. Traders' limits can also be
 configured (`lob.members[i].traders[j].limits`); they are applied when the venue starts, like members'.
+
+### FIX sessions
+
+With the FIX gateway enabled, the operator's kill switch for one member session (RK-015):
+
+| Endpoint | Does |
+|---|---|
+| `PUT /api/v1/fix/sessions/{compId}/suspension` | Logs the session out at once and rejects its Logon until resumed. A trader's session also suspends its trader in every instrument (RK-012), cancelling all its open orders, FIX and REST alike. Returns `{"compId":"ALPHA_T7","memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`; for the member's own session (`traderId` `0`) nothing is cancelled and `cancelledOrders` is `0`. Repeatable until it succeeds everywhere |
+| `DELETE /api/v1/fix/sessions/{compId}/suspension` | Resumes a trader's session's trader in every instrument, then lets the session log on again |
+
+Both need `ADMIN`. A drop copy session, or a CompID that is not a member session, is a `404`, as is the path when
+the gateway is off. The session's block is held in memory and lifted by a restart; a trader's suspension stays.
 
 ### Self-trade prevention
 

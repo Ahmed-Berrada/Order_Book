@@ -50,7 +50,7 @@ token cannot be guessed.
 **AC-004: Roles.** A `READ` principal may query instruments, books, order status and the market-data feed. A
 `MEMBER` may also enter, replace and cancel orders, for its own member only. An `ADMIN` may do everything: set
 the trading phase, set a member's limits, suspend and resume a member (the kill switch), set a trader's limits,
-suspend and resume a trader (its kill switch), and act for any member. A request above the caller's role is
+suspend and resume a trader (its kill switch), suspend and resume a FIX session (RK-015), and act for any member. A request above the caller's role is
 answered `403`.
 
 **AC-005: Member binding.** A `MEMBER` principal's orders are entered for the member configured for it. The

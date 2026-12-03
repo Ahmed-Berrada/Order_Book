@@ -106,6 +106,9 @@ final class FixApplication implements Application, EventListener {
 
     private static final Logger LOG = LoggerFactory.getLogger(FixApplication.class);
 
+    /** Why a suspended session's orders, replaces and Logon are refused, and why it is logged out (RK-015). */
+    static final String SESSION_SUSPENDED = "SESSION_SUSPENDED";
+
     /** ExecInst {@code 6}, Participate don't initiate: the only supported value, meaning post-only (OT-004). */
     private static final String POST_ONLY = String.valueOf(ExecInst.PARTICIPATE_DONT_INITIATE);
 
@@ -128,6 +131,8 @@ final class FixApplication implements Application, EventListener {
     private final LogonAuthenticator authenticator;
     private volatile PeerCertificates certificates;       // null unless certificates are bound (AC-013)
     private final OrderRegistry registry = new OrderRegistry();
+    /** Sessions suspended by the operator (RK-015): logged out, their Logon refused, their new orders refused. */
+    private final Set<SessionID> suspended = ConcurrentHashMap.newKeySet();
 
     /** Attached to a NewOrderSingle's command, so its events can be reported to its sender. */
     private record NewOrderContext(SessionID session, String clOrdId, InstrumentConfig instrument, char side,
@@ -346,6 +351,10 @@ final class FixApplication implements Application, EventListener {
             refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.DUPLICATE_ORDER, "DUPLICATE_CLORDID", false);
             return;
         }
+        if (suspended.contains(session)) {                             // RK-015: until it is logged out
+            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.OTHER, SESSION_SUSPENDED, true);
+            return;
+        }
         Optional<String> unsupported = unsupported(order, side);
         if (unsupported.isPresent()) {
             refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.UNSUPPORTED_ORDER_CHARACTERISTIC,
@@ -440,6 +449,10 @@ final class FixApplication implements Application, EventListener {
         if (!registry.reserve(session, clOrdId)) {
             rejectReplace(session, null, clOrdId, origClOrdId, CxlRejReason.DUPLICATE_CLORDID_RECEIVED,
                     "DUPLICATE_CLORDID");
+            return;
+        }
+        if (suspended.contains(session)) {                             // RK-015: until it is logged out
+            refuseReplace(session, null, clOrdId, origClOrdId, CxlRejReason.OTHER, SESSION_SUSPENDED);
             return;
         }
         OrderRegistry.Slot slot = registry.slot(session, origClOrdId);
@@ -925,6 +938,40 @@ final class FixApplication implements Application, EventListener {
             LOG.warn("FIX logon refused for {}: authentication failed", session.getTargetCompID());
             throw new RejectLogon("authentication failed");
         }
+        if (suspended.contains(session)) {                             // RK-015: told only once authenticated
+            LOG.warn("FIX logon refused for {}: the session is suspended", session.getTargetCompID());
+            throw new RejectLogon(SESSION_SUSPENDED);
+        }
+    }
+
+    /**
+     * Suspends a session (RK-015): from now on its new orders and replaces are refused and its Logon is rejected, and
+     * it is logged out at once if it is logged on. Its cancels are still processed until it is logged out.
+     */
+    void suspend(SessionID id) {
+        suspended.add(id);
+        Session session = Session.lookupSession(id);
+        if (session != null && session.isLoggedOn()) {
+            LOG.warn("FIX session {} suspended: logging it out", id);
+            session.logout(SESSION_SUSPENDED);
+        } else {
+            LOG.warn("FIX session {} suspended", id);
+        }
+    }
+
+    /** Lets a suspended session log on and enter orders again (RK-015). */
+    void resume(SessionID id) {
+        if (suspended.remove(id)) {
+            LOG.info("FIX session {} resumed", id);
+        }
+        Session session = Session.lookupSession(id);
+        if (session != null && !session.isEnabled()) {
+            session.logon();                         // the logout disabled it: an acceptor's logon() enables it again
+        }
+    }
+
+    boolean isSuspended(SessionID id) {
+        return suspended.contains(id);
     }
 
     @Override

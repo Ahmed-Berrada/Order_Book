@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import quickfix.Acceptor;
 import quickfix.ConfigError;
 import quickfix.DefaultMessageFactory;
@@ -24,10 +25,18 @@ public final class FixGateway implements AutoCloseable {
 
     static final String BEGIN_STRING = "FIX.4.4";
 
-    private final Acceptor acceptor;
+    /** Who a member session acts for: its member and the trader of it, 0 for the member itself (MB-005). */
+    public record SessionOwner(long memberId, long traderId) {
+    }
 
-    private FixGateway(Acceptor acceptor) {
+    private final Acceptor acceptor;
+    private final FixApplication application;
+    private final FixGatewayConfig config;
+
+    private FixGateway(Acceptor acceptor, FixApplication application, FixGatewayConfig config) {
         this.acceptor = acceptor;
+        this.application = application;
+        this.config = config;
     }
 
     /** Starts accepting member connections. */
@@ -68,7 +77,46 @@ public final class FixGateway implements AutoCloseable {
             application.bindCertificates(peers);
         }
         acceptor.start();
-        return new FixGateway(acceptor);
+        return new FixGateway(acceptor, application, config);
+    }
+
+    /** Who a member session acts for, or empty for a drop copy session or a CompID the gateway does not serve. */
+    public Optional<SessionOwner> owner(String compId) {
+        return config.memberCompIds().contains(compId)
+                ? Optional.of(new SessionOwner(config.memberId(compId), config.traderId(compId))) : Optional.empty();
+    }
+
+    /**
+     * Suspends a member session (RK-015): it is logged out at once, its Logon is rejected and its new orders and
+     * replaces are refused until it is resumed. Its orders are not cancelled here: for a trader's session, the trader's
+     * kill switch does that (RK-012). In memory: a restart of the venue lifts it.
+     *
+     * @return false if the CompID is not a member session of this gateway
+     */
+    public boolean suspend(String compId) {
+        if (owner(compId).isEmpty()) {
+            return false;
+        }
+        application.suspend(session(compId));
+        return true;
+    }
+
+    /** Lets a suspended member session log on again; false if the CompID is not a member session of this gateway. */
+    public boolean resume(String compId) {
+        if (owner(compId).isEmpty()) {
+            return false;
+        }
+        application.resume(session(compId));
+        return true;
+    }
+
+    /** Whether a member session is suspended (RK-015). */
+    public boolean isSuspended(String compId) {
+        return owner(compId).isPresent() && application.isSuspended(session(compId));
+    }
+
+    private SessionID session(String compId) {
+        return new SessionID(BEGIN_STRING, config.senderCompId(), compId);
     }
 
     static SessionSettings settings(FixGatewayConfig config) {

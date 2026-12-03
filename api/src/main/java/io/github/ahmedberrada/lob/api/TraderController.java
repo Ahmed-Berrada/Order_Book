@@ -1,14 +1,8 @@
 package io.github.ahmedberrada.lob.api;
 
-import io.github.ahmedberrada.lob.core.Event;
 import io.github.ahmedberrada.lob.core.MemberLimits;
-import io.github.ahmedberrada.lob.core.RejectReason;
-import io.github.ahmedberrada.lob.core.ResumeTrader;
 import io.github.ahmedberrada.lob.core.SetTraderLimits;
-import io.github.ahmedberrada.lob.core.SuspendTrader;
-import io.github.ahmedberrada.lob.core.TraderCommandRejected;
 import io.github.ahmedberrada.lob.core.TraderState;
-import io.github.ahmedberrada.lob.core.TraderSuspended;
 import io.github.ahmedberrada.lob.service.InstrumentConfig;
 import io.github.ahmedberrada.lob.service.MatchingService;
 import jakarta.validation.Valid;
@@ -36,8 +30,11 @@ class TraderController {
     private final MatchingService service;
     private final TracedCommands traced;
     private final LobProperties properties;
+    private final TraderKillSwitch killSwitch;
 
-    TraderController(MatchingService service, TracedCommands traced, LobProperties properties) {
+    TraderController(MatchingService service, TracedCommands traced, LobProperties properties,
+            TraderKillSwitch killSwitch) {
+        this.killSwitch = killSwitch;
         this.traced = traced;
         this.service = service;
         this.properties = properties;
@@ -57,7 +54,8 @@ class TraderController {
         configured(memberId, traderId);
         List<CompletableFuture<?>> commands = service.instruments().stream().map(instrument -> traced.submit(
                         instrument.symbol(), new SetTraderLimits(memberId, traderId, request.toLimits(instrument)))
-                .thenAccept(batch -> reject(batch.events().getFirst()))).collect(java.util.stream.Collectors.toList());
+                .thenAccept(batch -> TraderKillSwitch.reject(batch.events().getFirst())))
+                .collect(java.util.stream.Collectors.toList());
         return CompletableFuture.allOf(commands.toArray(CompletableFuture[]::new))
                 .thenCompose(done -> states(memberId, traderId));
     }
@@ -70,18 +68,8 @@ class TraderController {
     CompletableFuture<TraderSuspensionResponse> suspend(@PathVariable @Positive long memberId,
             @PathVariable @Positive long traderId) {
         configured(memberId, traderId);
-        List<CompletableFuture<Long>> commands = service.instruments().stream().map(instrument ->
-                traced.submit(instrument.symbol(), new SuspendTrader(memberId, traderId)).thenApply(batch -> {
-                    Event first = batch.events().getFirst();
-                    if (alreadyDone(first)) {
-                        return 0L;
-                    }
-                    reject(first);
-                    return ((TraderSuspended) first).cancelledOrders();
-                })).toList();
-        return CompletableFuture.allOf(commands.toArray(CompletableFuture[]::new)).thenApply(done ->
-                new TraderSuspensionResponse(memberId, traderId, true,
-                        commands.stream().mapToLong(CompletableFuture::join).sum()));
+        return killSwitch.suspend(memberId, traderId)
+                .thenApply(cancelled -> new TraderSuspensionResponse(memberId, traderId, true, cancelled));
     }
 
     /** Lifts the suspension in every instrument; one where the trader is not suspended counts as done. */
@@ -89,16 +77,7 @@ class TraderController {
     CompletableFuture<TraderSuspensionResponse> resume(@PathVariable @Positive long memberId,
             @PathVariable @Positive long traderId) {
         configured(memberId, traderId);
-        List<CompletableFuture<?>> commands = service.instruments().stream().map(instrument ->
-                traced.submit(instrument.symbol(), new ResumeTrader(memberId, traderId))
-                        .thenAccept(batch -> {
-                            Event first = batch.events().getFirst();
-                            if (!alreadyDone(first)) {
-                                reject(first);
-                            }
-                        }))
-                .collect(java.util.stream.Collectors.toList());
-        return CompletableFuture.allOf(commands.toArray(CompletableFuture[]::new))
+        return killSwitch.resume(memberId, traderId)
                 .thenApply(done -> new TraderSuspensionResponse(memberId, traderId, false, 0));
     }
 
@@ -107,20 +86,6 @@ class TraderController {
         if (!properties.hasTrader(memberId, traderId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                     "member " + memberId + " has no trader " + traderId + " (lob.members[].traders)");
-        }
-    }
-
-    /**
-     * Whether the engine refused a suspension or a resume because the trader is already in that state: for a
-     * configured trader, whose member and trader IDs are positive, that is the only {@code INVALID_TRADER} (RK-012).
-     */
-    private static boolean alreadyDone(Event first) {
-        return first instanceof TraderCommandRejected rejected && rejected.reason() == RejectReason.INVALID_TRADER;
-    }
-
-    private static void reject(Event first) {
-        if (first instanceof TraderCommandRejected rejected) {
-            throw new TraderCommandRejectedException(rejected.memberId(), rejected.traderId(), rejected.reason());
         }
     }
 
