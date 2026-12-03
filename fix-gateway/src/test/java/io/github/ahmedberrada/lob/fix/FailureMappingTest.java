@@ -305,4 +305,79 @@ class FailureMappingTest {
         assertThat(sent.getFirst().getInt(quickfix.field.TradSesStatus.FIELD)).isEqualTo(quickfix.field.TradSesStatus.PRE_OPEN);
         assertThat(sent.getFirst().getString(quickfix.field.TradSesReqID.FIELD)).isEqualTo("R-1");
     }
+
+    @Test
+    @Rulebook("RK-015")
+    void aSuspendedSessionsOrdersAndReplacesAreRefusedUntilItIsLoggedOutAndItsCancelsAreNot() throws Exception {
+        acknowledgedOrder("B-1");
+        application.suspend(SESSION);                       // no QuickFIX/J session here: nothing to log out
+        assertThat(application.isSuspended(SESSION)).isTrue();
+        sent.clear();
+        application.fromApp(Orders.market("B-2", Side.BUY, "1"), SESSION);
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst().getChar(ExecType.FIELD)).isEqualTo(ExecType.REJECTED);
+        assertThat(sent.getFirst().getString(Text.FIELD)).isEqualTo("SESSION_SUSPENDED");
+
+        OrderCancelReplaceRequest request = new OrderCancelReplaceRequest();
+        request.setString(ClOrdID.FIELD, "R-1");
+        request.setString(OrigClOrdID.FIELD, "B-1");
+        request.setString(Symbol.FIELD, "AAPL");
+        request.setChar(Side.FIELD, Side.BUY);
+        request.setChar(OrdType.FIELD, OrdType.LIMIT);
+        request.setUtcTimeStamp(TransactTime.FIELD, LocalDateTime.now(ZoneOffset.UTC));
+        request.setDecimal(Price.FIELD, new BigDecimal("185.30"));
+        request.setDecimal(OrderQty.FIELD, new BigDecimal("10"));
+        sent.clear();
+        application.fromApp(request, SESSION);
+        assertThat(sent.getFirst().getString(Text.FIELD)).isEqualTo("SESSION_SUSPENDED");
+
+        OrderCancelRequest cancel = new OrderCancelRequest();
+        cancel.setString(ClOrdID.FIELD, "C-1");
+        cancel.setString(OrigClOrdID.FIELD, "B-1");
+        cancel.setString(Symbol.FIELD, "AAPL");
+        cancel.setChar(Side.FIELD, Side.BUY);
+        cancel.setUtcTimeStamp(TransactTime.FIELD, LocalDateTime.now(ZoneOffset.UTC));
+        when(service.submit(anyString(), any(), anyLong(), anyLong(), any())).thenReturn(new CompletableFuture<>());
+        sent.clear();
+        application.fromApp(cancel, SESSION);
+        verify(service, atLeastOnce()).submit(org.mockito.ArgumentMatchers.eq("AAPL"),
+                org.mockito.ArgumentMatchers.isA(io.github.ahmedberrada.lob.core.CancelOrder.class), anyLong(),
+                anyLong(), any());
+        assertThat(sent).as("the cancel went to the engine").isEmpty();
+
+        application.resume(SESSION);
+        application.resume(SESSION);
+        assertThat(application.isSuspended(SESSION)).isFalse();
+    }
+
+    @Test
+    @Rulebook("RK-015")
+    void aSessionSuspendedWhileItLogsOnIsLoggedOutAsSoonAsItIsOn() throws Exception {
+        SessionID id = new SessionID(FixGateway.BEGIN_STRING, "LOB", "RACING");
+        quickfix.SessionSettings settings = new quickfix.SessionSettings();
+        settings.setString(id, "ConnectionType", "acceptor");
+        settings.setString(id, "NonStopSession", "Y");
+        settings.setString(id, "UseDataDictionary", "N");
+        quickfix.Session session = new quickfix.DefaultSessionFactory(application, new quickfix.MemoryStoreFactory(),
+                null, new quickfix.DefaultMessageFactory()).create(id, settings);
+        try {
+            when(service.instruments()).thenReturn(List.of(FixVenue.AAPL));
+            when(service.isHalted("AAPL")).thenReturn(true);
+            application.suspend(id);
+            assertThat(session.isEnabled()).as("logged out though not logged on yet").isFalse();
+            session.logon();                            // a Logon accepted just before the suspension completes
+            sent.clear();
+            application.onLogon(id);
+            assertThat(session.isEnabled()).as("logged out again at once").isFalse();
+            assertThat(sent).as("told nothing").isEmpty();
+
+            application.resume(id);
+            assertThat(session.isEnabled()).isTrue();
+            application.onLogon(id);
+            assertThat(session.isEnabled()).isTrue();
+            assertThat(sent).as("the instruments' statuses (FS-002)").hasSize(1);
+        } finally {
+            session.close();
+        }
+    }
 }

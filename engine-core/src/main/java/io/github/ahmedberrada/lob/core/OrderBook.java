@@ -70,6 +70,15 @@ public final class OrderBook {
         return order == null ? 0 : order.remainingQuantity;
     }
 
+    /**
+     * The trader of a member's resting order (MB-007), or -1 if no order of that member rests under that ID: what a
+     * replace by trader {@code 0} of the order would change, known before it is processed (RK-014).
+     */
+    public long traderOf(long memberId, long orderId) {
+        Order order = ordersById.get(orderId);
+        return order == null || order.memberId != memberId ? -1 : order.traderId;
+    }
+
     /** Every resting order in priority order: bids best first, then asks best first, FIFO within a price. */
     List<RestingOrder> restingOrders() {
         List<RestingOrder> orders = new ArrayList<>(ordersById.size());

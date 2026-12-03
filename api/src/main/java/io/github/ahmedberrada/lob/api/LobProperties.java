@@ -251,12 +251,17 @@ public record LobProperties(
      * A trader of a member (MB-005): its short code at the venue, the FIX sessions that act for it, and its own
      * limits per instrument, which narrow its member's (RK-009).
      *
-     * @param id         the trader ID, positive and unique within its member; 0 is the member itself
-     * @param fixCompIds TargetCompIDs of its FIX sessions
+     * @param id          the trader ID, positive and unique within its member; 0 is the member itself
+     * @param fixCompIds  TargetCompIDs of its FIX sessions
+     * @param creditLimit what the trader may have at stake across the venue, in its currency, checked after its
+     *                    member's (RK-014); {@code 0} or left out, none of its own
+     * @param throttle    its own throttles, value by value over its member's, applied in addition to them (OE-011);
+     *                    left out, its member's only
      */
     public record TraderProperties(
             @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
-            @Valid LimitProperties limits) {
+            @Valid LimitProperties limits, @PositiveOrZero BigDecimal creditLimit,
+            @Valid MemberThrottleProperties throttle) {
     }
 
     /**
@@ -297,6 +302,23 @@ public record LobProperties(
         return java.util.Map.copyOf(limits);
     }
 
+    /** For each member, each of its traders with a credit limit of its own, and its limit (RK-014). */
+    java.util.Map<Long, java.util.Map<Long, BigDecimal>> traderCreditLimits() {
+        java.util.Map<Long, java.util.Map<Long, BigDecimal>> limits = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            java.util.Map<Long, BigDecimal> traders = new java.util.HashMap<>();
+            for (TraderProperties trader : member.traders()) {
+                if (trader.creditLimit() != null && trader.creditLimit().signum() > 0) {
+                    traders.put(trader.id(), trader.creditLimit());
+                }
+            }
+            if (!traders.isEmpty()) {
+                limits.put(member.id(), java.util.Map.copyOf(traders));
+            }
+        }
+        return java.util.Map.copyOf(limits);
+    }
+
     /** For each member restricted from some instruments, their symbols (RK-007). */
     java.util.Map<Long, java.util.Set<String>> restrictedInstruments() {
         java.util.Map<Long, java.util.Set<String>> restricted = new java.util.HashMap<>();
@@ -310,7 +332,7 @@ public record LobProperties(
 
     /**
      * A member's own throttles (OE-010): each value given replaces the venue's ({@code lob.throttle}) for this member,
-     * {@code 0} meaning no limit; a value left out is the venue's.
+     * {@code 0} meaning no limit; a value left out is the venue's. A trader's (OE-011) are over its member's.
      */
     public record MemberThrottleProperties(@PositiveOrZero Integer messagesPerSecond,
             @PositiveOrZero Integer maxOrderToTradeRatio, @PositiveOrZero Integer orderToTradeMinimum) {
@@ -328,6 +350,28 @@ public record LobProperties(
         for (MemberProperties member : members) {
             if (member.throttle() != null) {
                 limits.put(member.id(), member.throttle().over(throttle.limits()));
+            }
+        }
+        return java.util.Map.copyOf(limits);
+    }
+
+    /**
+     * For each member, its traders whose throttles are their own (OE-011): each value given replaces its member's
+     * effective one (OE-010), {@code 0} meaning no limit of its own.
+     */
+    java.util.Map<Long, java.util.Map<Long, IngressLimits>> traderThrottles() {
+        java.util.Map<Long, java.util.Map<Long, IngressLimits>> limits = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            IngressLimits memberLimits = member.throttle() == null ? throttle.limits()
+                    : member.throttle().over(throttle.limits());
+            java.util.Map<Long, IngressLimits> traders = new java.util.HashMap<>();
+            for (TraderProperties trader : member.traders()) {
+                if (trader.throttle() != null) {
+                    traders.put(trader.id(), trader.throttle().over(memberLimits));
+                }
+            }
+            if (!traders.isEmpty()) {
+                limits.put(member.id(), java.util.Map.copyOf(traders));
             }
         }
         return java.util.Map.copyOf(limits);
