@@ -32,6 +32,7 @@ class OpenApiTest {
                 "/api/v1/instruments",
                 "/api/v1/instruments/{symbol}/book",
                 "/api/v1/instruments/{symbol}/orders",
+                "/api/v1/instruments/{symbol}/trades",
                 "/api/v1/instruments/{symbol}/phase",
                 "/api/v1/members/{memberId}",
                 "/api/v1/members/{memberId}/limits",
