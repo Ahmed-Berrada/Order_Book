@@ -103,11 +103,17 @@ still sends, and, for a trader's session, is the trader's kill switch (RK-012) i
 covers more than the session: the trader's REST orders are cancelled and refused too, since they are the same
 principal's. The member's own session cancels nothing: trader `0`'s orders cannot be told from the member's REST
 orders, and cancelling all the member's would reach its traders. The operator has the member's mass cancel and kill
-switch for that. The session is blocked first, so no order of it is accepted after the cancels.
+switch for that. The session is blocked first: an order or replace it sends once the block is in place is refused, and
+a session still logging on is logged out as soon as it is on. One the gateway was already submitting when the block
+took effect is not held back: a trader's is journaled before the trader's suspension, which cancels it, or after, which
+refuses it, so none of it outlives the switch; the member's own session's may still be accepted after the request
+returns, and the operator cancels it as any of the member's orders.
 
 Rejected: cancelling the orders the gateway remembers a session entered. Its memory of them is lost at a restart and
-misses orders still in flight, so the switch would be best effort where a kill switch must be complete. The block of
-the session itself is in memory too and a restart lifts it; the trader's suspension stays.
+misses orders still in flight, so the switch would be best effort where a kill switch must be complete. The block of the
+session itself is in memory too and a restart lifts it; the trader's suspension stays. Rejected too: a lock per session
+that the switch takes to wait for the submissions in flight, a cost on every order for a window that the member's own
+session's switch, which cancels nothing, leaves open anyway.
 
 ## Consequences
 

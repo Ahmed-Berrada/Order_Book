@@ -29,8 +29,9 @@ class FixSessionController {
     }
 
     /**
-     * Blocks the session first, so that no order of it arrives after the cancels, then, for a trader's session,
-     * suspends the trader everywhere. Repeatable until it succeeds everywhere.
+     * Blocks the session first, so that it sends no new order, then, for a trader's session, suspends the trader
+     * everywhere, which cancels or refuses an order the session was already submitting too (RK-015). Repeatable until
+     * it succeeds everywhere.
      */
     @PutMapping("/suspension")
     CompletableFuture<FixSessionSuspensionResponse> suspend(@PathVariable String compId) {

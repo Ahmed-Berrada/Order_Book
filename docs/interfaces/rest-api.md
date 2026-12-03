@@ -231,7 +231,7 @@ With the FIX gateway enabled, the operator's kill switch for one member session 
 
 | Endpoint | Does |
 |---|---|
-| `PUT /api/v1/fix/sessions/{compId}/suspension` | Logs the session out at once and rejects its Logon until resumed. A trader's session also suspends its trader in every instrument (RK-012), cancelling all its open orders, FIX and REST alike. Returns `{"compId":"ALPHA_T7","memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`; for the member's own session (`traderId` `0`) nothing is cancelled and `cancelledOrders` is `0`. Repeatable until it succeeds everywhere |
+| `PUT /api/v1/fix/sessions/{compId}/suspension` | Logs the session out at once and rejects its Logon until resumed; orders and replaces it sends from then on are refused with `SESSION_SUSPENDED`. A trader's session also suspends its trader in every instrument (RK-012), cancelling all its open orders, FIX and REST alike, including one the session was already submitting. Returns `{"compId":"ALPHA_T7","memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`; for the member's own session (`traderId` `0`) nothing is cancelled and `cancelledOrders` is `0`, and an order it was already submitting may still be accepted after the response. Repeatable until it succeeds everywhere |
 | `DELETE /api/v1/fix/sessions/{compId}/suspension` | Resumes a trader's session's trader in every instrument, then lets the session log on again |
 
 Both need `ADMIN`. A drop copy session, or a CompID that is not a member session, is a `404`, as is the path when
