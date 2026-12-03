@@ -127,7 +127,8 @@ Nothing already in the market is cancelled. Buys and sells count alike, includin
 position. A replace counts its new price and quantity in full until its instrument reports; a member at its limit
 reduces an order by cancelling it.
 
-A member's traders share its credit limit: what each of them has at stake counts as the member's.
+A member's traders share its credit limit: what each of them has at stake counts as the member's. A trader may
+also have a limit of its own (RK-014).
 
 ## Traders
 
@@ -136,7 +137,8 @@ A member's traders share its credit limit: what each of them has at stake counts
 is `process(command, member, 0)`, and trader `0` is the member itself. A negative trader ID, or a trader other than
 `0` for member `0`, is not accepted (the call throws). Everything that applies to a member applies to all its traders:
 its limits and checks (RK-002), its suspension (RK-004), its position (RK-003), its restricted instruments (RK-007),
-its credit limit (RK-008) and its throttles (OE-008 to OE-010), which its traders share.
+its credit limit (RK-008) and its throttles (OE-008 to OE-010), which its traders share; a trader may also
+have a credit limit of its own (RK-014).
 
 **MB-006: Attribution to traders.** A resting order and a parked stop order keep the trader that entered them,
 through replaces and releases. `TradeExecuted` carries `takerTraderId` and `makerTraderId`, and `MassCancelled` the
@@ -182,3 +184,16 @@ trader.
 
 **RK-013: Trader mass cancel.** `MassCancel(side)` processed for a trader other than `0` cancels only that trader's
 open orders (RK-006), and `MassCancelled` names the trader. Processed for trader `0`, it cancels all the member's.
+
+**RK-014: Trader credit limit.** A configured trader may have a credit limit of its own across the venue
+(`lob.members[i].traders[j].credit-limit`, in the venue's currency; `0` or left out, none), checked in addition to its
+member's (RK-008): first the member's, then the trader's, a new order, stop order or replace refused with
+`CREDIT_LIMIT` before it reaches the instrument if it would take either over. What the trader has at stake is reckoned
+as RK-008 reckons the member's, over its own open orders and parked stops and its own net position (RK-011) at each
+instrument's last trade price, and what an order could add at the same prices. An order sets aside what it could add
+against both limits or neither, and gives both back once its instrument has reported. A trader's limit only narrows its
+member's, which still counts every trader's orders, and a member without a limit of its own may have limited traders.
+Trader `0`, the member itself, has only the member's limit. A replace by trader `0` of a trader's order (MB-007) counts
+against the member's limit only until its instrument reports, since the order's trader is known to the instrument
+alone; the order then counts as its trader's. Everything else in RK-008 holds for the trader's limit too: an entry
+limit at the prices of the moment, cancels never refused, nothing cancelled when prices move.

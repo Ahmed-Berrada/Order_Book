@@ -6,7 +6,7 @@ of every module's tests. Do not edit by hand: change a rule or a test, then run 
 
 Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 
-**172 rules, 172 in force, 0 draft.**
+**173 rules, 173 in force, 0 draft.**
 
 | Rule | Title | Chapter | Status | Verified by |
 |---|---|---|---|---|
@@ -123,6 +123,7 @@ Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 | `RK-011` | Trader position | [members-and-risk](../rulebook/members-and-risk.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, TraderRiskTest#aTradeBetweenTwoTradersOfOneMemberMovesTheTradersNotTheMember, TraderRiskTest#aTradersPositionLimitCountsItsOwnPositionAndOpenOrders, TraderRiskTest#anAuctionNamesTheTradersAndMovesTheirPositions and 1 more |
 | `RK-012` | Trader kill switch | [members-and-risk](../rulebook/members-and-risk.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, RecordsExportTest#traderCommandsAreRecorded, TraderFixTest#aSuspendedTradersSessionIsRejectedWithTraderSuspendedAndItsMemberIsNot, TraderKillSwitchApiTest#anInstrumentAlreadyInTheRequestedStateCountsAsDone and 4 more |
 | `RK-013` | Trader mass cancel | [members-and-risk](../rulebook/members-and-risk.md) | in force | BearerTokenApiTest#aTokenNamingATraderActsForThatTraderOfItsMemberOnly, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, TraderFixTest#aMassCancelFromATraderSessionCancelsThatTradersOrdersOnly, TraderJournalTest#recordsNameTheTradersOfTradesAndTraderEvents and 2 more |
+| `RK-014` | Trader credit limit | [members-and-risk](../rulebook/members-and-risk.md) | in force | CreditLimitsTest#aTraderMayBeLimitedUnderAMemberWithNoLimit, CreditLimitsTest#aTradersLimitMustBePositiveAndNotTraderZeros, CreditLimitsTest#aTradersOrderIsReservedAgainstItsMembersLimitAndItsOwnBothOrNeither, CreditLimitsTest#reservationsOnTwoInstrumentsForTwoTradersNeverOvershootEitherLimit and 4 more |
 | `RS-001` | Write-ahead | [resilience](../rulebook/resilience.md) | in force | GroupCommitTest#aFailedFlushAcknowledgesNoCommandOfTheGroupAndHalts, GroupCommitTest#everyCommandIsFlushedOnItsOwnWithTheOtherPolicy, GroupCommitTest#theCommandsWaitingTogetherShareOneFlushAndNothingIsPublishedBeforeIt, JournaledEngineTest#aPowerLossDuringAGroupLeavesJournalsThatRecover and 10 more |
 | `RS-002` | Recovery | [resilience](../rulebook/resilience.md) | in force | EndToEndTest#concurrentOrdersOverHttpSurviveARestart, JournaledEngineTest#aPowerLossDuringAGroupLeavesJournalsThatRecover, JournaledEngineTest#restartRestoresTheBookAndContinuesNumbering, ProcessCrashTest#killedProcessLosesNoAcknowledgedCommand and 3 more |
 | `RS-003` | Torn tail | [resilience](../rulebook/resilience.md) | in force | FrameReaderTest#cuttingTheFileAnywhereKeepsExactlyTheCompleteFrames, FrameReaderTest#damagedLastFrameIsATornTail, FrameReaderTest#zeroFilledTailIsATornTail, JournaledEngineTest#tornHeaderIsRewritten and 4 more |

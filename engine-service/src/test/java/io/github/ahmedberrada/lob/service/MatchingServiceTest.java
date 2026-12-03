@@ -474,4 +474,89 @@ class MatchingServiceTest {
                     .isEqualTo(2);
         }
     }
+
+    private MatchingService withTraderCreditLimits(Path data) throws IOException {
+        return MatchingService.start(data, List.of(AAPL, MSFT), OPTIONS, () -> 1_000_000L, 10_000,
+                CommandObserver.NONE, IngressLimits.NONE, java.util.Map.of(), java.util.Map.of(),
+                java.util.Map.of(7L, new BigDecimal("10.00")),
+                java.util.Map.of(7L, java.util.Map.of(3L, new BigDecimal("4.00"), 4L, new BigDecimal("8.00"))));
+    }
+
+    @Test
+    @Rulebook("RK-014")
+    void aTraderCannotPutMoreThanItsOwnCreditLimitAtStakeNorItsMemberMoreThanItsOwn() throws IOException {
+        long resting;
+        try (MatchingService service = withTraderCreditLimits(directory)) {
+            resting = orderId(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 3), 7, 3, null).join());
+            assertRefused(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 2), 7, 3, null), Reason.CREDIT_LIMIT);
+            orderId(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 1), 7, 3, null).join());
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo("4.00");
+            orderId(service.submit("MSFT", new LimitOrder(Side.BUY, 100, 5), 7, 4, null).join());
+            assertRefused(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 2), 7, 4, null), Reason.CREDIT_LIMIT);
+            assertThat(service.creditExposure(7, 4)).as("within its own 8.00, but not its member's 10.00")
+                    .isEqualByComparingTo("5.00");
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("9.00");
+            orderId(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, null).join());
+            assertThat(service.creditExposure(7, 0)).as("the member itself counts only for the member")
+                    .isEqualByComparingTo("10.00");
+            assertThat(service.creditExposure(7, 9)).isNull();
+        }
+        try (MatchingService service = withTraderCreditLimits(directory)) {
+            assertThat(service.creditExposure(7, 3)).as("recovered").isEqualByComparingTo("4.00");
+            service.submit("AAPL", new CancelOrder(resting), 7, 3, null).join();
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo("1.00");
+            service.submit("AAPL", new LimitOrder(Side.SELL, 100, 3), 8, null).join();      // 1 to the member itself
+            assertThat(service.submit("AAPL", new MarketOrder(Side.BUY, 2), 7, 3, null).join().events())
+                    .as("2 bought at 1.00").isNotEmpty();
+            assertThat(service.creditExposure(7, 3)).as("its position at the last trade")
+                    .isEqualByComparingTo("3.00");
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("9.00");
+        }
+    }
+
+    @Test
+    @Rulebook("RK-014")
+    void concurrentOrdersOfTwoTradersOnSeveralInstrumentsNeverOvershootTheirLimitsOrTheirMembers()
+            throws Exception {
+        try (MatchingService service = withTraderCreditLimits(directory)) {
+            List<CompletableFuture<EventBatch>> three = new CopyOnWriteArrayList<>();
+            List<CompletableFuture<EventBatch>> four = new CopyOnWriteArrayList<>();
+            List<Thread> threads = new ArrayList<>();
+            for (int t = 0; t < 8; t++) {
+                String symbol = t % 2 == 0 ? "AAPL" : "MSFT";
+                long trader = t % 4 < 2 ? 3 : 4;
+                threads.add(Thread.ofPlatform().start(() -> {
+                    for (int i = 0; i < 50; i++) {
+                        (trader == 3 ? three : four).add(
+                                service.submit(symbol, new LimitOrder(Side.BUY, 50, 1), 7, trader, null));
+                    }
+                }));
+            }
+            for (Thread thread : threads) {
+                thread.join();
+            }
+            long accepted3 = accepted(three);
+            long accepted4 = accepted(four);
+            assertThat(accepted3).as("0.50 each against 4.00").isBetween(1L, 8L);
+            assertThat(accepted4).as("0.50 each against 8.00").isBetween(1L, 16L);
+            assertThat(accepted3 + accepted4).as("and against the member's 10.00").isLessThanOrEqualTo(20);
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo(new BigDecimal("0.50").multiply(
+                    BigDecimal.valueOf(accepted3)));
+            assertThat(service.creditExposure(7)).isEqualByComparingTo(new BigDecimal("0.50").multiply(
+                    BigDecimal.valueOf(accepted3 + accepted4)));
+        }
+    }
+
+    private static long accepted(List<CompletableFuture<EventBatch>> results) {
+        return results.stream().filter(f -> {
+            try {
+                f.join();
+                return true;
+            } catch (CompletionException e) {
+                assertThat(e.getCause()).isInstanceOfSatisfying(RequestRefusedException.class,
+                        r -> assertThat(r.reason()).isEqualTo(Reason.CREDIT_LIMIT));
+                return false;
+            }
+        }).count();
+    }
 }

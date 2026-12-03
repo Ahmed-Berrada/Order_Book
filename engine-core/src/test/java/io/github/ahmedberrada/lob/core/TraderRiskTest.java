@@ -529,4 +529,46 @@ class TraderRiskTest {
         assertThat(accepted(restored.process(new LimitOrder(SELL, 130, 1), 1, 7))).as("the stop no longer counts")
                 .isTrue();
     }
+
+    @Test
+    @Rulebook("RK-014")
+    void aTradersExposureIsItsOwnOrdersStopsAndPosition() {
+        assertThat(engine.exposureTicks(1, 7)).isZero();
+        limit(1, 7, BUY, 100, 5);
+        limit(1, 8, BUY, 90, 2);
+        limit(1, 0, BUY, 80, 1);
+        engine.process(new StopOrder(SELL, 70, 60, 2), 1, 7);
+        assertThat(engine.exposureTicks(1, 7)).as("500 resting, a stop at 70 for 2").isEqualTo(640);
+        assertThat(engine.exposureTicks(1, 8)).isEqualTo(180);
+        assertThat(engine.exposureTicks(1, 0)).as("trader 0 is the member: all of it").isEqualTo(engine.exposureTicks(1))
+                .isEqualTo(500 + 180 + 80 + 140);
+        limit(2, 0, SELL, 100, 3);                                              // trader 7 buys 3 at 100
+        assertThat(engine.exposureTicks(1, 7)).as("2 resting, 3 held at 100, the stop").isEqualTo(200 + 300 + 140);
+        limit(2, 0, SELL, 100, 2);
+        assertThat(engine.exposureTicks(1, 7)).as("5 held at 100, the stop").isEqualTo(500 + 140);
+        limit(2, 0, SELL, 90, 2);                                               // trader 8 buys: the last trade is 90
+        assertThat(engine.exposureTicks(1, 7)).as("the position at the last trade").isEqualTo(450 + 140);
+        assertThat(engine.exposureTicks(1, 8)).as("2 held at 90").isEqualTo(180);
+        MatchingEngine restored = MatchingEngine.restore(engine.snapshot());
+        assertThat(restored.exposureTicks(1, 7)).as("rebuilt from a snapshot").isEqualTo(engine.exposureTicks(1, 7));
+        assertThat(restored.exposureTicks(1, 9)).isZero();
+    }
+
+    @Test
+    @Rulebook("RK-014")
+    void aTradersExposureBeyondTheRangeReadsAsTheMostThereIs() {
+        long price = 1L << 32;
+        long quantity = 1L << 30;
+        MatchingEngine big = new MatchingEngine(new Instrument("BIG", quantity, price));
+        for (int i = 0; i < 3; i++) {
+            big.process(new LimitOrder(SELL, price, quantity), 2);
+            big.process(new LimitOrder(BUY, price, quantity), 1, 5);
+        }
+        assertThat(big.exposureTicks(1, 5)).as("position times price past the range").isEqualTo(Long.MAX_VALUE);
+        MatchingEngine fresh = new MatchingEngine(new Instrument("BIG", quantity, price));
+        fresh.process(new LimitOrder(BUY, price, quantity), 3, 1);
+        fresh.process(new StopOrder(BUY, price, quantity), 3, 1);
+        assertThat(fresh.exposureTicks(3, 1)).as("an order and a stop together past the range")
+                .isEqualTo(Long.MAX_VALUE);
+    }
 }
