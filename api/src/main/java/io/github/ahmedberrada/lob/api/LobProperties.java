@@ -251,12 +251,14 @@ public record LobProperties(
      * A trader of a member (MB-005): its short code at the venue, the FIX sessions that act for it, and its own
      * limits per instrument, which narrow its member's (RK-009).
      *
-     * @param id         the trader ID, positive and unique within its member; 0 is the member itself
-     * @param fixCompIds TargetCompIDs of its FIX sessions
+     * @param id          the trader ID, positive and unique within its member; 0 is the member itself
+     * @param fixCompIds  TargetCompIDs of its FIX sessions
+     * @param creditLimit what the trader may have at stake across the venue, in its currency, checked after its
+     *                    member's (RK-014); {@code 0} or left out, none of its own
      */
     public record TraderProperties(
             @Positive long id, @NotBlank String name, @DefaultValue List<String> fixCompIds,
-            @Valid LimitProperties limits) {
+            @Valid LimitProperties limits, @PositiveOrZero BigDecimal creditLimit) {
     }
 
     /**
@@ -292,6 +294,23 @@ public record LobProperties(
         for (MemberProperties member : members) {
             if (member.creditLimit() != null && member.creditLimit().signum() > 0) {
                 limits.put(member.id(), member.creditLimit());
+            }
+        }
+        return java.util.Map.copyOf(limits);
+    }
+
+    /** For each member, each of its traders with a credit limit of its own, and its limit (RK-014). */
+    java.util.Map<Long, java.util.Map<Long, BigDecimal>> traderCreditLimits() {
+        java.util.Map<Long, java.util.Map<Long, BigDecimal>> limits = new java.util.HashMap<>();
+        for (MemberProperties member : members) {
+            java.util.Map<Long, BigDecimal> traders = new java.util.HashMap<>();
+            for (TraderProperties trader : member.traders()) {
+                if (trader.creditLimit() != null && trader.creditLimit().signum() > 0) {
+                    traders.put(trader.id(), trader.creditLimit());
+                }
+            }
+            if (!traders.isEmpty()) {
+                limits.put(member.id(), java.util.Map.copyOf(traders));
             }
         }
         return java.util.Map.copyOf(limits);

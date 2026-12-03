@@ -217,10 +217,29 @@ public final class MatchingEngine {
      * its parked stops at their limit (or stop) prices, both sides, plus its net position at the last trade price.
      */
     public long exposureTicks(long memberId) {
-        Exposure resting = book.exposureOf(memberId);
-        Exposure parked = parkedExposures.get(memberId);
         MemberRecord record = members.get(memberId);
-        long position = record == null ? 0 : Math.abs(record.netPosition);
+        return exposureTicks(book.exposureOf(memberId), parkedExposures.get(memberId),
+                record == null ? 0 : record.netPosition);
+    }
+
+    /**
+     * What a trader other than 0 has at stake in this instrument, in ticks times lots (RK-014): its own open orders and
+     * parked stops, reckoned as its member's (RK-008), plus its own net position (RK-011) at the last trade price. For
+     * trader 0, the member itself, what the member has at stake.
+     */
+    public long exposureTicks(long memberId, long traderId) {
+        if (traderId == 0) {
+            return exposureTicks(memberId);
+        }
+        TraderKey key = new TraderKey(memberId, traderId);
+        TraderRecord record = traders.get(key);
+        return exposureTicks(book.exposureOf(memberId, traderId), parkedTraderExposures.get(key),
+                record == null ? 0 : record.netPosition);
+    }
+
+    /** Open orders, parked stops and a net position at the last trade price, saturating at the range's end. */
+    private long exposureTicks(Exposure resting, Exposure parked, long netPosition) {
+        long position = Math.abs(netPosition);
         long open = saturatedAdd(notional(resting), notional(parked));
         long held = position * lastTradePrice;
         return saturatedAdd(open, Math.multiplyHigh(position, lastTradePrice) != 0 || held < 0 ? Long.MAX_VALUE : held);

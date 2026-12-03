@@ -139,9 +139,9 @@ final class SymbolWorker implements AutoCloseable {
     }
 
     /**
-     * Like {@link #submit(Command, long, Object)}, giving back what the command set aside against its member's credit
-     * limit (RK-008) as soon as the instrument has reported it, before the command is acknowledged: the member's next
-     * order, sent on the acknowledgement, finds it back.
+     * Like {@link #submit(Command, long, Object)}, giving back what the command set aside against its member's and its
+     * trader's credit limits (RK-008, RK-014) as soon as the instrument has reported it, before the command is
+     * acknowledged: the member's next order, sent on the acknowledgement, finds it back.
      */
     CompletableFuture<EventBatch> submit(Command command, long memberId, Object context,
             CreditLimits.Reservation reservation) {

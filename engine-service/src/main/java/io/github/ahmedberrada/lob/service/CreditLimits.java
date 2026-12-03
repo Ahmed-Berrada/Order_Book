@@ -9,31 +9,43 @@ import io.github.ahmedberrada.lob.core.StopOrder;
 import io.github.ahmedberrada.lob.journal.JournaledEngine;
 import io.github.ahmedberrada.lob.service.RequestRefusedException.Reason;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * A member's credit limit across the venue (RK-008): what it has at stake in every instrument together, in currency,
- * may not exceed its limit when a new order is checked. Each instrument reports, on its own thread after every
- * command, what each limited member has at stake there (its open orders, parked stops and net position) and its
- * prices; a new order reserves what it could add at those prices before it is queued, and gives the reservation back
+ * Credit limits across the venue: a member's (RK-008) and its traders' (RK-014). What a member, or a trader of it, has
+ * at stake in every instrument together, in currency, may not exceed its limit when a new order is checked. Each
+ * instrument reports, on its own thread after every command, what each limited member and trader has at stake there
+ * (open orders, parked stops and net position) and its prices; a new order reserves what it could add at those prices
+ * before it is queued, against its member's limit and its trader's, both or neither, and gives the reservation back
  * once its instrument has reported. Orders on several instruments at once are so checked against each other, at the
- * prices of the moment; prices that move after the check can still take a member over (RK-008). Thread-safe.
+ * prices of the moment; prices that move after the check can still take a member or trader over (RK-008). Thread-safe.
+ *
+ * <p>A member's account and its traders' accounts share one lock, the member's: a reservation on both is atomic
+ * without an order of locks to keep, and members never wait on each other.
  */
 final class CreditLimits {
 
     /** What a command set aside, given back once, when its outcome is known. */
     static final class Reservation {
 
-        static final Reservation NONE = new Reservation(0, BigDecimal.ZERO);
+        static final Reservation NONE = new Reservation(null, null, null, BigDecimal.ZERO);
 
-        private final long memberId;
+        private final Member member;
+        private final Account memberAccount;
+        private final Account traderAccount;
         private final BigDecimal amount;
-        private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+        private final AtomicBoolean released = new AtomicBoolean();
 
-        Reservation(long memberId, BigDecimal amount) {
-            this.memberId = memberId;
+        private Reservation(Member member, Account memberAccount, Account traderAccount, BigDecimal amount) {
+            this.member = member;
+            this.memberAccount = memberAccount;
+            this.traderAccount = traderAccount;
             this.amount = amount;
         }
 
@@ -42,7 +54,7 @@ final class CreditLimits {
         }
     }
 
-    /** One member's account: its limit, what each instrument reported, and what is reserved. */
+    /** One limited member's or trader's account: its limit, what each instrument reported, and what is reserved. */
     private static final class Account {
 
         private final BigDecimal limit;
@@ -54,35 +66,48 @@ final class CreditLimits {
             this.limit = limit;
         }
 
-        synchronized boolean reserve(BigDecimal amount) {
-            if (reportedTotal.add(reserved).add(amount).compareTo(limit) > 0) {
-                return false;
-            }
-            reserved = reserved.add(amount);
-            return true;
+        boolean fits(BigDecimal amount) {
+            return reportedTotal.add(reserved).add(amount).compareTo(limit) <= 0;
         }
 
-        synchronized void release(BigDecimal amount) {
-            reserved = reserved.subtract(amount);
-        }
-
-        synchronized void report(String symbol, BigDecimal exposure) {
+        void report(String symbol, BigDecimal exposure) {
             BigDecimal before = reported.getOrDefault(symbol, BigDecimal.ZERO);
             reported.put(symbol, exposure);
             reportedTotal = reportedTotal.subtract(before).add(exposure);
         }
 
-        synchronized BigDecimal exposure() {
+        BigDecimal exposure() {
             return reportedTotal.add(reserved);
         }
     }
 
-    private final Map<Long, Account> accounts;
+    /**
+     * A member with a limit of its own or a limited trader: its account, or null without a limit, and its limited
+     * traders' accounts. Its monitor guards them all.
+     */
+    private static final class Member {
+
+        private final Account account;
+        private final Map<Long, Account> traders;
+
+        Member(Account account, Map<Long, Account> traders) {
+            this.account = account;
+            this.traders = Map.copyOf(traders);
+        }
+    }
+
+    /** An account instruments report to: whose it is, and where. */
+    private record Reported(long memberId, long traderId, Member member, Account account) {
+    }
+
+    private final Map<Long, Member> members;
+    /** Every account, in a fixed order: an instrument's reported values are kept by this index. */
+    private final List<Reported> accounts;
     private final Map<String, InstrumentConfig> instruments;
     /** Each instrument's prices as of its last report: what an order is reckoned at. */
     private final Map<String, Prices> prices = new ConcurrentHashMap<>();
-    /** What each instrument last reported for each member, read and written by that instrument's thread only. */
-    private final Map<String, Map<Long, Long>> reportedTicks = new ConcurrentHashMap<>();
+    /** What each instrument last reported for each account, read and written by that instrument's thread only. */
+    private final Map<String, long[]> reportedTicks = new ConcurrentHashMap<>();
 
     /** An instrument's last trade price, best bid and best ask, in ticks; 0 for none. */
     private record Prices(long lastTrade, long bestBid, long bestAsk) {
@@ -93,37 +118,99 @@ final class CreditLimits {
      * @param instruments the listed instruments, for their tick sizes
      */
     CreditLimits(Map<Long, BigDecimal> limits, Map<String, InstrumentConfig> instruments) {
-        Map<Long, Account> accounts = new HashMap<>();
-        limits.forEach((member, limit) -> {
-            if (limit == null || limit.signum() <= 0) {
-                throw new IllegalArgumentException("the credit limit of member " + member + " must be positive");
+        this(limits, Map.of(), instruments);
+    }
+
+    /**
+     * @param limits       each limited member's credit limit, in the instruments' currency (positive)
+     * @param traderLimits for each member, its limited traders' credit limits (positive, for traders other than 0)
+     * @param instruments  the listed instruments, for their tick sizes
+     */
+    CreditLimits(Map<Long, BigDecimal> limits, Map<Long, Map<Long, BigDecimal>> traderLimits,
+            Map<String, InstrumentConfig> instruments) {
+        Map<Long, Member> members = new HashMap<>();
+        List<Reported> accounts = new ArrayList<>();
+        java.util.Set<Long> ids = new java.util.TreeSet<>(limits.keySet());
+        ids.addAll(traderLimits.keySet());
+        for (long memberId : ids) {
+            Account account = null;
+            if (limits.containsKey(memberId)) {
+                account = new Account(positive(limits.get(memberId), "member " + memberId));
             }
-            accounts.put(member, new Account(limit));
-        });
-        this.accounts = Map.copyOf(accounts);
+            Map<Long, Account> traders = new HashMap<>();
+            new java.util.TreeMap<>(traderLimits.getOrDefault(memberId, Map.of())).forEach((traderId, limit) -> {
+                if (traderId <= 0) {
+                    throw new IllegalArgumentException("a credit limit is for a trader other than 0, not "
+                            + traderId + " of member " + memberId + " (RK-014)");
+                }
+                traders.put(traderId, new Account(positive(limit, "trader " + traderId + " of member " + memberId)));
+            });
+            if (account == null && traders.isEmpty()) {
+                continue;
+            }
+            Member member = new Member(account, traders);
+            members.put(memberId, member);
+            if (account != null) {
+                accounts.add(new Reported(memberId, 0, member, account));
+            }
+            new java.util.TreeMap<>(traders).forEach((traderId, trader) ->
+                    accounts.add(new Reported(memberId, traderId, member, trader)));
+        }
+        this.members = Map.copyOf(members);
+        this.accounts = List.copyOf(accounts);
         this.instruments = Map.copyOf(instruments);
+    }
+
+    private static BigDecimal positive(BigDecimal limit, String whose) {
+        if (limit == null || limit.signum() <= 0) {
+            throw new IllegalArgumentException("the credit limit of " + whose + " must be positive");
+        }
+        return limit;
     }
 
     boolean isEmpty() {
         return accounts.isEmpty();
     }
 
-    /**
-     * Sets aside what a new order of a limited member could put at stake, or refuses it.
-     *
-     * @throws RequestRefusedException {@code CREDIT_LIMIT} if it does not fit within the member's limit
-     */
+    /** Like {@link #reserve(String, Command, long, long)} for the member itself, trader 0. */
     Reservation reserve(String symbol, Command command, long memberId) {
-        Account account = accounts.get(memberId);
-        long ticks = account == null ? 0 : notionalTicks(symbol, command);
+        return reserve(symbol, command, memberId, 0);
+    }
+
+    /**
+     * Sets aside what a new order could put at stake against its member's limit and its trader's, both or neither, or
+     * refuses it. The member's limit is checked first (RK-008), then the trader's (RK-014).
+     *
+     * @throws RequestRefusedException {@code CREDIT_LIMIT} if it does not fit within either limit
+     */
+    Reservation reserve(String symbol, Command command, long memberId, long traderId) {
+        Member member = members.get(memberId);
+        if (member == null) {
+            return Reservation.NONE;                         // neither the member nor any of its traders is limited
+        }
+        Account memberAccount = member.account;
+        Account traderAccount = traderId == 0 ? null : member.traders.get(traderId);
+        if (memberAccount == null && traderAccount == null) {
+            return Reservation.NONE;
+        }
+        long ticks = notionalTicks(symbol, command);
         if (ticks == 0) {
-            return Reservation.NONE;                         // no limit, or not a command that adds exposure
+            return Reservation.NONE;                         // not a command that adds exposure
         }
         BigDecimal amount = currency(symbol, ticks);
-        if (!account.reserve(amount)) {
-            throw new RequestRefusedException(Reason.CREDIT_LIMIT, symbol);
+        synchronized (member) {
+            if ((memberAccount != null && !memberAccount.fits(amount))
+                    || (traderAccount != null && !traderAccount.fits(amount))) {
+                throw new RequestRefusedException(Reason.CREDIT_LIMIT, symbol);
+            }
+            if (memberAccount != null) {
+                memberAccount.reserved = memberAccount.reserved.add(amount);
+            }
+            if (traderAccount != null) {
+                traderAccount.reserved = traderAccount.reserved.add(amount);
+            }
         }
-        return new Reservation(memberId, amount);
+        return new Reservation(member, memberAccount, traderAccount, amount);
     }
 
     /**
@@ -137,16 +224,23 @@ final class CreditLimits {
         return cause == null || cause instanceof RequestRefusedException;
     }
 
-    /** Gives a reservation back; again, or for {@link Reservation#NONE}, does nothing. */
+    /** Gives a reservation back to both its accounts; again, or for {@link Reservation#NONE}, does nothing. */
     void release(Reservation reservation) {
-        if (reservation.amount.signum() != 0 && reservation.released.compareAndSet(false, true)) {
-            accounts.get(reservation.memberId).release(reservation.amount);
+        if (reservation.member != null && reservation.released.compareAndSet(false, true)) {
+            synchronized (reservation.member) {
+                if (reservation.memberAccount != null) {
+                    reservation.memberAccount.reserved = reservation.memberAccount.reserved.subtract(reservation.amount);
+                }
+                if (reservation.traderAccount != null) {
+                    reservation.traderAccount.reserved = reservation.traderAccount.reserved.subtract(reservation.amount);
+                }
+            }
         }
     }
 
     /**
-     * On the instrument's thread, after each command: what each limited member now has at stake there. Only what
-     * changed reaches the members' accounts.
+     * On the instrument's thread, after each command: what each limited member and trader now has at stake there.
+     * Only what changed reaches the accounts.
      */
     void report(String symbol, JournaledEngine engine) {
         Prices now = new Prices(engine.lastTradePriceTicks(), engine.book().bestBid().orElse(0),
@@ -154,20 +248,42 @@ final class CreditLimits {
         if (!now.equals(prices.get(symbol))) {
             prices.put(symbol, now);
         }
-        Map<Long, Long> reported = reportedTicks.computeIfAbsent(symbol, s -> new HashMap<>());
-        accounts.forEach((member, account) -> {
-            long ticks = engine.exposureTicks(member);
-            Long before = reported.put(member, ticks);
-            if (before == null || before != ticks) {
-                account.report(symbol, currency(symbol, ticks));
-            }
+        long[] reported = reportedTicks.computeIfAbsent(symbol, s -> {
+            long[] none = new long[accounts.size()];
+            Arrays.fill(none, -1);                           // never reported: an exposure is never negative
+            return none;
         });
+        for (int i = 0; i < reported.length; i++) {
+            Reported account = accounts.get(i);
+            long ticks = account.traderId == 0 ? engine.exposureTicks(account.memberId)
+                    : engine.exposureTicks(account.memberId, account.traderId);
+            if (reported[i] != ticks) {
+                reported[i] = ticks;
+                BigDecimal exposure = currency(symbol, ticks);
+                synchronized (account.member) {
+                    account.account.report(symbol, exposure);
+                }
+            }
+        }
     }
 
-    /** A member's exposure now, reservations included, or {@code null} if it has no limit. */
+    /** A member's exposure now, reservations included, or {@code null} if it has no limit of its own. */
     BigDecimal exposure(long memberId) {
-        Account account = accounts.get(memberId);
-        return account == null ? null : account.exposure();
+        return exposure(memberId, 0);
+    }
+
+    /**
+     * A trader's exposure now, reservations included, or {@code null} if it has no limit; for trader 0, the member's.
+     */
+    BigDecimal exposure(long memberId, long traderId) {
+        Member member = members.get(memberId);
+        Account account = member == null ? null : traderId == 0 ? member.account : member.traders.get(traderId);
+        if (account == null) {
+            return null;
+        }
+        synchronized (member) {
+            return account.exposure();
+        }
     }
 
     /**

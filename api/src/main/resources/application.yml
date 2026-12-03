@@ -99,6 +99,8 @@ lob:
   #           max-order-quantity: 500
   #           max-open-orders: 50
   #           max-net-position: 2000
+  #         # What it may have at stake across the venue, checked after the member's credit limit (RK-014).
+  #         credit-limit: "1000000.00"
 
 # Operations (docs/operations/observability.md). Health is open (status only); metrics need the READ role.
 management:

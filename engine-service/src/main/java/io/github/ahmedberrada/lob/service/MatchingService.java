@@ -117,6 +117,22 @@ public final class MatchingService implements AutoCloseable {
             JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
             IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted,
             Map<Long, java.math.BigDecimal> creditLimits) throws IOException {
+        return start(dataDirectory, instruments, options, timeSource, queueCapacity, observer, limits, memberLimits,
+                restricted, creditLimits, Map.of());
+    }
+
+    /**
+     * Like {@link #start(Path, List, JournalOptions, TimeSource, int, CommandObserver, IngressLimits, Map, Map, Map)},
+     * some traders with a credit limit of their own across the venue, checked after their member's (RK-014).
+     *
+     * @param traderCreditLimits for each member, its limited traders' limits; each trader other than 0, each limit
+     *                           positive
+     */
+    public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
+            JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
+            IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted,
+            Map<Long, java.math.BigDecimal> creditLimits, Map<Long, Map<Long, java.math.BigDecimal>> traderCreditLimits)
+            throws IOException {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         Objects.requireNonNull(observer, "observer");
         Objects.requireNonNull(limits, "limits");
@@ -139,7 +155,7 @@ public final class MatchingService implements AutoCloseable {
             }
             copy.put(member, java.util.Set.copyOf(symbols));
         });
-        CreditLimits credit = new CreditLimits(creditLimits, bySymbol);
+        CreditLimits credit = new CreditLimits(creditLimits, traderCreditLimits, bySymbol);
         Map<String, SymbolWorker> workers = new LinkedHashMap<>();
         Map<String, RecoveryReport> recoveries = new LinkedHashMap<>();
         List<EventListener> listeners = new CopyOnWriteArrayList<>();
@@ -190,7 +206,8 @@ public final class MatchingService implements AutoCloseable {
     /**
      * Like {@link #submit(String, Command, long, Object)}, on behalf of a trader of a member (MB-005): the trader's
      * limits apply after the member's (RK-010), and the journal records the trader with the command. Trader 0 is the
-     * member itself. Restrictions, credit and throttles stay the member's (RK-007, RK-008, OE-008 to OE-010).
+     * member itself. Restrictions, credit and throttles stay the member's (RK-007, RK-008, OE-008 to OE-010); a trader's
+     * own credit limit applies after its member's (RK-014).
      *
      * @throws IllegalArgumentException if the member or trader ID is negative, or a trader other than 0 is named
      *                                  for member 0
@@ -210,7 +227,7 @@ public final class MatchingService implements AutoCloseable {
             }
             CreditLimits.Reservation reservation;
             try {
-                reservation = credit.reserve(symbol, command, memberId);
+                reservation = credit.reserve(symbol, command, memberId, traderId);
             } catch (RequestRefusedException e) {
                 return CompletableFuture.failedFuture(e);
             }
@@ -243,6 +260,11 @@ public final class MatchingService implements AutoCloseable {
     /** A member's exposure across the venue, reservations included, or null if it has no credit limit (RK-008). */
     java.math.BigDecimal creditExposure(long memberId) {
         return credit.exposure(memberId);
+    }
+
+    /** A trader's exposure across the venue, reservations included, or null if it has no credit limit (RK-014). */
+    java.math.BigDecimal creditExposure(long memberId, long traderId) {
+        return credit.exposure(memberId, traderId);
     }
 
     /** Registers a listener for the events of every instrument, from the next command on. */
