@@ -2,6 +2,7 @@ package io.github.ahmedberrada.lob.service;
 
 import io.github.ahmedberrada.lob.core.Command;
 import io.github.ahmedberrada.lob.core.OrderBook;
+import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.Side;
 import io.github.ahmedberrada.lob.journal.EventBatch;
 import io.github.ahmedberrada.lob.journal.JournaledEngine;
@@ -155,10 +156,16 @@ final class SymbolWorker implements AutoCloseable {
             return CompletableFuture.failedFuture(new RequestRefusedException(Reason.HALTED, symbol));
         }
         long[] took = new long[1];
+        // A replace by trader 0 may change an order of a limited trader, known here only (RK-014): a cheap test first.
+        ReplaceOrder ofATrader = credit != null && traderId == 0 && command instanceof ReplaceOrder replace
+                && credit.hasLimitedTraders(memberId) ? replace : null;
         return enqueue(() -> {
             if (halted) {
                 throw new RequestRefusedException(Reason.HALTED, symbol);
             }
+            // Refused here, before it is journaled, like a halt: nothing of it reaches the journal or the group.
+            CreditLimits.Reservation forTrader = ofATrader == null ? CreditLimits.Reservation.NONE
+                    : reserveForItsTrader(ofATrader, memberId);
             try {
                 long started = System.nanoTime();
                 EventBatch batch = engine.process(command, memberId, traderId);
@@ -166,6 +173,7 @@ final class SymbolWorker implements AutoCloseable {
                 if (credit != null) {           // before the future completes, and before its reservation goes
                     credit.report(symbol, engine);
                     credit.release(reservation);
+                    credit.release(forTrader);
                 }
                 if (engine.isStopped()) {       // a later write failed: this command counts, the next ones do not
                     halt(new UncheckedIOException("event journal, snapshot or journal seal write failed", engine.failure()));
@@ -180,6 +188,19 @@ final class SymbolWorker implements AutoCloseable {
             observe(batch, took[0]);            // after the flush: metrics never count an unknown outcome
             notifyListeners(batch, context);
         });
+    }
+
+    /**
+     * For a replace by trader 0 of a resting order of one of the member's traders with a credit limit: sets aside what
+     * it could add against that trader's limit, which ingress could not (RK-014). Nothing for the member's own orders,
+     * an order not resting (a parked stop cannot be replaced) or an unlimited trader.
+     *
+     * @throws RequestRefusedException {@code CREDIT_LIMIT} if it would take the trader over its limit
+     */
+    private CreditLimits.Reservation reserveForItsTrader(ReplaceOrder replace, long memberId) {
+        long trader = engine.book().traderOf(memberId, replace.orderId());
+        return trader <= 0 ? CreditLimits.Reservation.NONE
+                : credit.reserveForTrader(symbol, replace, memberId, trader);
     }
 
     /** Stops the instrument (OE-006) and says why in the log, once: the runbook starts from that line. */

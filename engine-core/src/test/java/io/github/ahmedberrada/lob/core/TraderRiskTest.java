@@ -571,4 +571,17 @@ class TraderRiskTest {
         assertThat(fresh.exposureTicks(3, 1)).as("an order and a stop together past the range")
                 .isEqualTo(Long.MAX_VALUE);
     }
+
+    @Test
+    @Rulebook("RK-014")
+    void theBookTellsTheTraderOfAMembersRestingOrder() {
+        long traders = ((OrderAccepted) limit(1, 7, BUY, 100, 5).getFirst()).orderId();
+        long own = ((OrderAccepted) limit(1, 0, BUY, 90, 1).getFirst()).orderId();
+        long stop = ((OrderAccepted) engine.process(new StopOrder(SELL, 70, 60, 2), 1, 7).getFirst()).orderId();
+        assertThat(engine.book().traderOf(1, traders)).isEqualTo(7);
+        assertThat(engine.book().traderOf(1, own)).as("the member's own").isZero();
+        assertThat(engine.book().traderOf(2, traders)).as("another member's order").isEqualTo(-1);
+        assertThat(engine.book().traderOf(1, stop)).as("a parked stop does not rest").isEqualTo(-1);
+        assertThat(engine.book().traderOf(1, 999)).isEqualTo(-1);
+    }
 }

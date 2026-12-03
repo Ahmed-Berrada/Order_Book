@@ -15,6 +15,7 @@ import io.github.ahmedberrada.lob.core.MemberSuspended;
 import io.github.ahmedberrada.lob.core.OrderAccepted;
 import io.github.ahmedberrada.lob.core.OrderBook;
 import io.github.ahmedberrada.lob.core.OrderRejected;
+import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.RestingOrder;
 import io.github.ahmedberrada.lob.core.Rulebook;
 import io.github.ahmedberrada.lob.core.SetMemberLimits;
@@ -558,5 +559,60 @@ class MatchingServiceTest {
                 return false;
             }
         }).count();
+    }
+
+    private MatchingService withTraderLimitOnly(Path data, java.util.Map<Long, BigDecimal> memberLimits,
+            IngressLimits throttles) throws IOException {
+        return MatchingService.start(data, List.of(AAPL, MSFT), OPTIONS, () -> 1_000_000L, 10_000,
+                CommandObserver.NONE, throttles, java.util.Map.of(), java.util.Map.of(), memberLimits,
+                java.util.Map.of(7L, java.util.Map.of(3L, new BigDecimal("4.00"))));
+    }
+
+    private static boolean replaced(EventBatch batch) {
+        return batch.events().getFirst() instanceof io.github.ahmedberrada.lob.core.OrderReplaced;
+    }
+
+    @Test
+    @Rulebook("RK-014")
+    void aReplaceByTheMemberItselfOfATradersOrderCannotTakeTheTraderOverItsLimit() throws IOException {
+        // The member has no limit of its own, nor a message rate that refills: the clock stands still.
+        try (MatchingService service = withTraderLimitOnly(directory, java.util.Map.of(),
+                new IngressLimits(2, 0, 0))) {
+            long order = orderId(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, 3, null).join());
+            assertRefused(service.submit("AAPL", new ReplaceOrder(order, 100, 1_000), 7, 0, null),
+                    Reason.CREDIT_LIMIT);
+            assertThat(service.creditExposure(7, 3)).as("nothing journaled, nothing kept")
+                    .isEqualByComparingTo("1.00");
+            assertThat(service.restingQuantity("AAPL", order).join()).isEqualTo(1);
+            assertThat(replaced(service.submit("AAPL", new ReplaceOrder(order, 100, 3), 7, 0, null).join()))
+                    .as("within the trader's 4.00, the refused replace not counted as a message").isTrue();
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo("3.00");
+            assertRefused(service.submit("AAPL", new LimitOrder(Side.BUY, 1, 1), 7, 0, null), Reason.THROTTLED);
+        }
+        try (MatchingService service = withTraderLimitOnly(directory, java.util.Map.of(), IngressLimits.NONE)) {
+            long own = orderId(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 10), 7, 0, null).join());
+            assertThat(replaced(service.submit("AAPL", new ReplaceOrder(own, 100, 1_000), 7, 0, null).join()))
+                    .as("the member's own order: its traders' limits do not apply").isTrue();
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo("3.00");
+        }
+    }
+
+    @Test
+    @Rulebook("RK-014")
+    void aReplaceByTheMemberItselfOfATradersOrderIsCheckedAgainstBothLimits() throws IOException {
+        try (MatchingService service = withTraderLimitOnly(directory, java.util.Map.of(7L, new BigDecimal("10.00")),
+                IngressLimits.NONE)) {
+            long order = orderId(service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, 3, null).join());
+            assertRefused(service.submit("AAPL", new ReplaceOrder(order, 100, 5), 7, 0, null), Reason.CREDIT_LIMIT);
+            assertThat(service.creditExposure(7)).as("within the member's 10.00, but not the trader's: given back")
+                    .isEqualByComparingTo("1.00");
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo("1.00");
+            assertRefused(service.submit("AAPL", new ReplaceOrder(order, 100, 11), 7, 0, null), Reason.CREDIT_LIMIT);
+            assertThat(replaced(service.submit("AAPL", new ReplaceOrder(order, 100, 3), 7, 0, null).join())).isTrue();
+            assertThat(service.creditExposure(7)).isEqualByComparingTo("3.00");
+            assertThat(service.creditExposure(7, 3)).isEqualByComparingTo("3.00");
+            assertThat(replaced(service.submit("AAPL", new ReplaceOrder(order, 100, 1), 7, 3, null).join()))
+                    .as("by the trader itself, as before").isTrue();
+        }
     }
 }

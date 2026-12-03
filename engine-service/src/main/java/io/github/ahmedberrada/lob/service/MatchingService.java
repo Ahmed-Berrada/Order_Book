@@ -1,6 +1,7 @@
 package io.github.ahmedberrada.lob.service;
 
 import io.github.ahmedberrada.lob.core.Command;
+import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.TradingPhase;
 import io.github.ahmedberrada.lob.journal.EventBatch;
 import io.github.ahmedberrada.lob.journal.JournalOptions;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
@@ -260,6 +262,26 @@ public final class MatchingService implements AutoCloseable {
             if (result.isCompletedExceptionally()) {
                 throttles.release(symbol, command, memberId, traderId);  // refused before the queue: not a message
             }
+            if (traderId == 0 && command instanceof ReplaceOrder && credit.hasLimitedTraders(memberId)) {
+                // Its instrument may refuse it with the credit limit of the order's trader (RK-014), before journaling
+                // it: answered once what it counted is given back, so that the member's next message finds it.
+                CompletableFuture<EventBatch> answered = new CompletableFuture<>();
+                result.whenComplete((batch, failure) -> {
+                    if (failure != null && CreditLimits.knownOutcome(failure)) {
+                        credit.release(reservation);
+                    }
+                    if (unwrap(failure) instanceof RequestRefusedException refused
+                            && refused.reason() == Reason.CREDIT_LIMIT) {
+                        throttles.release(symbol, command, memberId, traderId);  // never journaled: not a message
+                    }
+                    if (failure != null) {
+                        answered.completeExceptionally(failure);
+                    } else {
+                        answered.complete(batch);
+                    }
+                });
+                return answered;
+            }
             if (reservation != CreditLimits.Reservation.NONE) {
                 result.whenComplete((batch, failure) -> {
                     // Given back already if processed; here if refused before it was. Not if its outcome is unknown.
@@ -270,6 +292,10 @@ public final class MatchingService implements AutoCloseable {
             }
             return result;
         });
+    }
+
+    private static Throwable unwrap(Throwable failure) {
+        return failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
     }
 
     /** A member's exposure across the venue, reservations included, or null if it has no credit limit (RK-008). */
@@ -409,6 +435,6 @@ public final class MatchingService implements AutoCloseable {
         return command instanceof io.github.ahmedberrada.lob.core.LimitOrder
                 || command instanceof io.github.ahmedberrada.lob.core.MarketOrder
                 || command instanceof io.github.ahmedberrada.lob.core.StopOrder
-                || command instanceof io.github.ahmedberrada.lob.core.ReplaceOrder;
+                || command instanceof ReplaceOrder;
     }
 }

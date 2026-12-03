@@ -188,8 +188,30 @@ final class CreditLimits {
         if (member == null) {
             return Reservation.NONE;                         // neither the member nor any of its traders is limited
         }
-        Account memberAccount = member.account;
-        Account traderAccount = traderId == 0 ? null : member.traders.get(traderId);
+        return reserve(symbol, command, member, member.account, traderId == 0 ? null : member.traders.get(traderId));
+    }
+
+    /** Whether a member has traders with a credit limit of their own (RK-014). */
+    boolean hasLimitedTraders(long memberId) {
+        Member member = members.get(memberId);
+        return member != null && !member.traders.isEmpty();
+    }
+
+    /**
+     * On the instrument's thread, for a replace by trader {@code 0} of an order of one of the member's traders: sets
+     * aside what it could add against that trader's limit only, its member's having been reserved at ingress, or
+     * refuses it (RK-014). Only the instrument knows the order's trader.
+     *
+     * @throws RequestRefusedException {@code CREDIT_LIMIT} if it does not fit within the trader's limit
+     */
+    Reservation reserveForTrader(String symbol, Command command, long memberId, long traderId) {
+        Member member = members.get(memberId);
+        Account traderAccount = member == null || traderId == 0 ? null : member.traders.get(traderId);
+        return reserve(symbol, command, member, null, traderAccount);
+    }
+
+    private Reservation reserve(String symbol, Command command, Member member, Account memberAccount,
+            Account traderAccount) {
         if (memberAccount == null && traderAccount == null) {
             return Reservation.NONE;
         }

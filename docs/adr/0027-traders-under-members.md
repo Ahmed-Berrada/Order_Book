@@ -78,8 +78,11 @@ member's account and its traders' accounts share one lock, the member's: an orde
 an order of locks to keep, and members, the unit of contention, never wait on each other. Each instrument reports
 per account, member or trader, only what changed, from a fixed list of the limited accounts. The instrument alone knows
 the trader of an order a replace changes, so a replace by trader `0` of a trader's order reserves against the member's
-limit only; once reported, the order counts as its trader's. Rejected: a reservation per account with its own lock,
-which needs a lock order and lets a check on one account see the other half-done.
+limit at ingress and, on the instrument's thread before it is journaled, against the order's trader's, looked up in the
+book (a parked stop cannot be replaced); refused there, it is not journaled. Only a member with limited traders pays for
+the lookup, and only for trader `0`'s replaces. Rejected: a reservation per account with its own lock, which needs a
+lock order and lets a check on one account see the other half-done; and reserving such a replace against the member's
+limit only, which let trader `0` take a trader far past its own limit and keep it there.
 
 ### 9. A trader's own throttles, in addition to its member's (amended 2026-12-03)
 
