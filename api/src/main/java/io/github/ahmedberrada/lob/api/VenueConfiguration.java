@@ -21,13 +21,25 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(LobProperties.class)
 class VenueConfiguration {
 
+    /** The clock the venue's time is read from, which may step back (NTP). A test replaces it with a {@code @Primary} one. */
+    @FunctionalInterface
+    interface WallClock {
+        long nowMicros();
+    }
+
+    @Bean
+    WallClock wallClock() {
+        return TimeSource.system()::nowMicros;
+    }
+
     /**
-     * The venue's clock: it stamps every command (RS-006) and decides which trade publications are due (TT-006). A
-     * test replaces it with a {@code @Primary} one.
+     * The venue's clock: it stamps every command (RS-006) and decides which trade publications are due (TT-006). One
+     * clock for the whole venue, never going back (the running maximum of the wall clock), so no command is stamped
+     * below a horizon the trades endpoint has already served, whichever instrument it is for.
      */
     @Bean
-    TimeSource venueTimeSource() {
-        return TimeSource.system();
+    TimeSource venueTimeSource(WallClock wallClock) {
+        return TimeSource.monotonic(wallClock::nowMicros);
     }
 
     /** {@code transparency} only orders the beans: a transparency setting refused stops the venue first (TT-010). */

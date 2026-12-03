@@ -115,6 +115,22 @@ class TradeApiTest {
     }
 
     @Test
+    @Rulebook({"TT-006", "RS-006"})
+    void aWallClockSteppingBackNeverHidesATradeFromACursor() {
+        limit("SELL", "100.00", 10);                                       // stamped 10:00:00
+        venueClock.addAndGet(1_000_000);
+        assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades")).bodyJson()
+                .isLenientlyEqualTo("{\"next\":\"2026-12-02T10:00:00.999999Z\",\"trades\":[]}");
+
+        venueClock.addAndGet(-500_000);                                    // NTP steps the wall clock back
+        limit("BUY", "100.00", 10);                                        // trades, at the time already served
+        venueClock.addAndGet(10_000_000);
+        assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades?since=2026-12-02T10:00:00.999999Z")).bodyJson()
+                .isLenientlyEqualTo("""
+                {"trades":[{"quantity":10,"tradeTime":"2026-12-02T10:00:01Z","publicationTime":"2026-12-02T10:00:01Z"}]}""");
+    }
+
+    @Test
     @Rulebook("OE-001")
     void unknownInstrumentsAndLimitsOutOfRangeAreRefused() {
         assertThat(mvc.get().uri("/api/v1/instruments/TSLA/trades")).hasStatus(HttpStatus.NOT_FOUND).bodyJson()
@@ -122,5 +138,11 @@ class TradeApiTest {
         assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades?limit=0")).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades?limit=1001")).hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades?since=yesterday")).hasStatus(HttpStatus.BAD_REQUEST);
+        // instants Java holds, but microseconds since the epoch do not
+        assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades?since=+300000-01-01T00:00:00Z"))
+                .hasStatus(HttpStatus.BAD_REQUEST).bodyJson().extractingPath("$.detail").asString()
+                .contains("out of range");
+        assertThat(mvc.get().uri("/api/v1/instruments/AAPL/trades?since=-300000-01-01T00:00:00Z"))
+                .hasStatus(HttpStatus.BAD_REQUEST);
     }
 }
