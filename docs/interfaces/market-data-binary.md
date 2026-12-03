@@ -38,7 +38,8 @@ Every message starts with its type (1 byte, ASCII) and the instrument's locate c
 | `U` | End of update | feed sequence (i64), command sequence (i64), timestamp (i64, µs since epoch UTC) |
 | `K` | End of snapshot (TCP only) | feed sequence (i64), command sequence (i64) |
 
-An update is: its `L` messages, its `T` messages, then `U`. Apply them when `U` arrives.
+An update is: its `L` messages, its `T` messages, then `U`. Apply them when `U` arrives. As on the WebSocket feed, a
+large-in-scale trade whose publication is deferred has no `T` message; its levels are published as any other (TT-006).
 
 ## TCP service
 
