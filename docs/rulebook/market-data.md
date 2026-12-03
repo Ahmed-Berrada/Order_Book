@@ -11,9 +11,11 @@ other chapters, each rule ID is cited by at least one test through `@Rulebook("M
 quantity and the number of orders. It never shows order IDs, members or client order IDs.
 
 **MD-002: Every trade is published.** Each execution is published with its price, quantity and the
-aggressor's side, in execution order, in the same message as the book change it caused. This is the
-venue's post-trade transparency (MiFID II RTS 1: trades are made public as close to real time as is
-technically possible).
+aggressor's side, in execution order, in the same message as the book change it caused, unless its publication
+is deferred as large in scale: it is then published when its deferral ends, on the trades endpoint, and never on
+this feed (TT-006). This is the venue's real-time post-trade transparency (MiFIR art. 6, RTS 1 art. 14: trades
+are made public as close to real time as is technically possible); the rules are in
+[post-trade transparency](post-trade-transparency.md).
 
 **MD-003: Top of book.** Every update carries the best bid and best ask, with their quantities, as
 they stand after the command.

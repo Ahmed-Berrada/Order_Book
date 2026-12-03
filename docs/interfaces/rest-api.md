@@ -25,7 +25,7 @@ carries HTTP Basic credentials, over TLS whenever the port is open beyond loopba
 
 | Role | May |
 |---|---|
-| `READ` | every `GET`: instruments, books, order status, the market-data feed |
+| `READ` | every `GET`: instruments, books, trades made public, order status, the market-data feed |
 | `MEMBER` | also enter, replace and cancel orders, for its own member, or its own trader of it (AC-016) |
 | `ADMIN` | also set the trading phase, members' and traders' limits, and their kill switches; may act for any member with `X-Member-Id`, and any of its traders with `X-Trader-Id` |
 
@@ -259,6 +259,40 @@ peak only (IC-002).
   "asks": [{"price": "185.25", "quantity": 4, "orders": 1}]
 }
 ```
+
+### `GET /api/v1/instruments/{symbol}/trades?since=...`
+
+The instrument's trades as the venue makes them public ([post-trade transparency](../rulebook/post-trade-transparency.md),
+TT-001 to TT-008), in the order they became public: by publication time, then by trade. A trade below the
+instrument's large-in-scale thresholds is public from its trade time; a large-in-scale one only from the end of its
+deferral, flagged `LRGS` (TT-004, TT-005). A request sees the trades public by the venue's time less one
+microsecond (`asOf`), never one before its publication time (TT-006).
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `since` | ISO-8601 instant: only trades made public after it; `400` if it cannot be held in microseconds since the epoch (beyond the year 294,000 either way) | every trade |
+| `limit` | 1 to 1000 trades; a response may hold more, to end with every trade of its last publication time | `1000` |
+
+```json
+{
+  "symbol": "AAPL",
+  "asOf": "2026-12-02T11:00:02.499999Z",
+  "next": "2026-12-02T11:00:02.499999Z",
+  "complete": true,
+  "trades": [{
+    "transactionId": "AAPL0000000000000000006",
+    "tradeTime": "2026-12-02T10:00:00.000004Z",
+    "publicationTime": "2026-12-02T11:00:00.000004Z",
+    "instrumentIdType": "ISIN", "instrumentId": "US0378331005",
+    "price": "100.00", "currency": "EUR", "quantity": 4000, "venue": "XLOB",
+    "flags": ["LRGS"]
+  }]
+}
+```
+
+To follow the trades, ask again with `since` set to `next`: it misses none and repeats none. `complete` is `false`
+when the response stopped at `limit`; `next` is then its last publication time. `instrumentIdType` is `SYMBOL`, and
+`instrumentId` the symbol, for an instrument the venue has no ISIN for. It needs the `READ` role, as every `GET`.
 
 ## Errors
 

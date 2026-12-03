@@ -51,15 +51,29 @@ final class BookImage {
     }
 
     private final String symbol;
+    /** Whether a trade, at its command's timestamp, has its publication deferred (TT-006, TT-007). */
+    @FunctionalInterface
+    interface Deferred {
+        boolean test(long timestampMicros, TradeExecuted trade);
+    }
+
+    /** Trades whose publication is deferred (TT-006): they change the book, but are not in the update. */
+    private final Deferred deferred;
     private final Map<Long, Order> orders = new HashMap<>();
     private final NavigableMap<Long, Level> bids = new TreeMap<>(Comparator.reverseOrder());
     private final NavigableMap<Long, Level> asks = new TreeMap<>();
     private long commandSequence;
     private long feedSequence;
 
-    /** Starts from an instrument's recovered or current state (MD-007). */
+    /** Starts from an instrument's recovered or current state (MD-007), every trade published at once. */
     BookImage(String symbol, InstrumentState state) {
+        this(symbol, state, (timestamp, trade) -> false);
+    }
+
+    /** Starts from an instrument's state, leaving the trades {@code deferred} accepts out of the updates (TT-006). */
+    BookImage(String symbol, InstrumentState state, Deferred deferred) {
         this.symbol = symbol;
+        this.deferred = deferred;
         this.commandSequence = state.lastCommandSequence();
         for (RestingOrder order : state.engine().restingOrders()) {
             add(order.orderId(), order.side(), order.priceTicks(), order.displayedQuantity());
@@ -85,7 +99,10 @@ final class BookImage {
                     changed(e.side(), changedBids, changedAsks).add(e.priceTicks());
                 }
                 case TradeExecuted e -> {
-                    trades.add(new Trade(e.priceTicks(), e.quantity(), e.aggressorSide()));
+                    // a large-in-scale trade waits for its time (TT-006)
+                    if (!deferred.test(batch.timestampMicros(), e)) {
+                        trades.add(new Trade(e.priceTicks(), e.quantity(), e.aggressorSide()));
+                    }
                     Order maker = orders.get(e.makerOrderId());
                     // an emptied iceberg peak stays until the OrderReplenished that follows (IC-006)
                     show(e.makerOrderId(), maker, maker.visible - e.quantity(), e.makerRemainingQuantity() == 0);

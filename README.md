@@ -11,7 +11,7 @@ a REST API on Spring Boot, and [published benchmarks](docs/performance.md).
 The goal is engineering rigour rather than feature count. The engine is **deterministic**,
 backed by **invariant tests**, and **measured before it is optimised**.
 
-> **Status: phases 0 to 4 and 10 complete; phases 5 to 9 in progress** (sub-phases 5a-5i, 6a-6e, 7a-7d, 8a-8h, 9a-9c and 9e-9g
+> **Status: phases 0 to 4 and 10 complete; phases 5 to 9 in progress** (sub-phases 5a-5i, 6a-6e, 7a-7e, 8a-8h, 9a-9c and 9e-9g
 > shipped, synchronous replication with replicated snapshots and manual failover; see the [Roadmap](#roadmap)).
 > **Performance:** [`docs/performance.md`](docs/performance.md) publishes the JMH and HdrHistogram results, an
 > open-loop (coordinated-omission-aware) end-to-end load tests over REST and FIX, the hardware, and JMH error bars.
@@ -489,6 +489,16 @@ AAPL-4,2026-11-26,2026-11-26T09:00:00.000001Z,AAPL,2,2,BUY,TAKER,18550,185.50,10
 AAPL-4,2026-11-26,2026-11-26T09:00:00.000001Z,AAPL,1,1,SELL,MAKER,18550,185.50,100,18550.00,-0.2,-0.37
 ```
 
+### Trade publications
+
+Each trade is made public with its RTS 1 fields (MiFIR art. 6) on the feeds and on
+`GET /api/v1/instruments/{symbol}/trades`; a trade at or above an instrument's large-in-scale thresholds
+(`lob.transparency`) is flagged `LRGS` and published only 60 or 120 minutes later, or at the end of the trading day,
+by the venue's clock, even across a restart. Thresholds and the trading day change by dated versions (ESMA's annual
+recalibration), each trade keeping the settings in force at its time. `TransparencyTool publications` writes them from the journals, for
+audit. Rules: [post-trade transparency](docs/rulebook/post-trade-transparency.md); formats:
+[trade publications](docs/interfaces/trade-publications.md); design: [ADR-0029](docs/adr/0029-post-trade-transparency.md).
+
 ### Market analytics
 
 `analytics/` reads the trade file and the order records and reports the day: VWAP, open, high, low and
@@ -571,7 +581,7 @@ The full plan, with exit criteria per phase, is in [`docs/ROADMAP.md`](docs/ROAD
 | 4 | **Venue functionality**: IOC / FOK / post-only / cancel-replace ✅, iceberg orders ✅, stop orders ✅, self-trade prevention ✅, trading phases and call auctions ✅, tick regime, DAY orders and volatility interruptions ✅; throttles and kill switch moved to phase 5 | ✅ |
 | 5 | **Pre-trade risk & members**: members, limits and the kill switch ✅, message-rate and order-to-trade throttles ✅, mass cancel ✅, restricted instruments and a venue-wide credit limit ✅, traders under members with their own limits and kill switch ✅, RTS 22 decision and execution fields from the traders ✅, per-trader credit limits and throttles and a kill switch per FIX session ✅; a trader per order on a shared FIX session, cancel on disconnect | ⏳ |
 | 6 | **Performance**: JMH and HdrHistogram benchmarks ✅, O(1) cancel ✅, [published numbers](docs/performance.md) ✅, group commit ✅, end-to-end load tests over REST and FIX ✅; GC study | ⏳ |
-| 7 | **Regulatory evidence**: [rule matrix](docs/compliance/rule-matrix.md) ✅, [regulation mapping](docs/compliance/regulatory-mapping.md) ✅, [RTS 24 order records](docs/compliance/order-records.md) ✅; [surveillance alerts](docs/analytics.md#surveillance) ✅; [RTS 22 transaction reports](docs/compliance/transaction-reports.md) ✅ (from member LEIs and trader codes, with cancellations and corrections; client data later); marking the close and momentum ignition alerts ✅; real-time surveillance | ⏳ |
+| 7 | **Regulatory evidence**: [rule matrix](docs/compliance/rule-matrix.md) ✅, [regulation mapping](docs/compliance/regulatory-mapping.md) ✅, [RTS 24 order records](docs/compliance/order-records.md) ✅; [surveillance alerts](docs/analytics.md#surveillance) ✅; [RTS 22 transaction reports](docs/compliance/transaction-reports.md) ✅ (from member LEIs and trader codes, with cancellations and corrections; client data later); marking the close and momentum ignition alerts ✅; [post-trade transparency](docs/rulebook/post-trade-transparency.md) with large-in-scale deferral ✅; real-time surveillance | ⏳ |
 | 8 | **Security & supply chain**: REST and FIX authentication ✅, roles and member binding ✅, lockout of repeated failed logins ✅, CodeQL / SBOM / signed provenance ✅, [threat model](docs/security/threat-model.md) ✅, TLS and mutual TLS for FIX ✅, sealed journals ✅, certificates bound to CompIDs ✅, OIDC bearer tokens ✅ | ⏳ |
 | 9 | **Operations & resilience**: [Prometheus metrics, probes and alerts](docs/operations/observability.md) ✅, OpenTelemetry traces ✅, [runbook](docs/operations/runbook.md) ✅, one writer per journal ✅, soak test ✅, container image, compose stack and Helm chart ✅, [HA design](docs/adr/0018-operations-and-high-availability.md) ✅; chaos tests (kill -9, full disk) ✅, synchronous replication to a standby with manual failover ✅, replicated snapshots ✅; automatic failover | ⏳ |
 | 10 | **Post-trade & analytics** *(optional)*: [clearing trade file and maker/taker/auction fees](docs/interfaces/trade-file.md) ✅, [Python microstructure analytics](docs/analytics.md) ✅ | ✅ |
@@ -600,7 +610,7 @@ Order_Book/
 ├── engine-journal/     write-ahead journal, snapshots, recovery, replay tool
 ├── engine-service/     writer thread per instrument, routing, price conversion, event listeners
 ├── fix-gateway/        FIX 4.4 order entry (QuickFIX/J)
-├── market-data/        level-2 feed built from the event stream
+├── market-data/        level-2 feed built from the event stream; post-trade publications
 ├── post-trade/         clearing trade file and fees, computed from the journals
 ├── analytics/          Python market report from the post-trade files (standard library only)
 ├── api/                Spring Boot REST adapter, OpenAPI
