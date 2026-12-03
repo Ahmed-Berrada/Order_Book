@@ -37,7 +37,9 @@ The whole book, best price first on each side. `feedSequence` is the last update
 
 - `feedSequence` is the snapshot's plus 1, then plus 1 per update (MD-005).
 - `bids` / `asks` list only changed levels, best first; `quantity: 0` removes the level (MD-006).
-- `trades` are the executions of the command, in order (MD-002).
+- `trades` are the executions of the command, in order (MD-002), except a large-in-scale trade whose
+  publication is deferred: it is left out here, and published when due on
+  [`GET /api/v1/instruments/{symbol}/trades`](rest-api.md#get-apiv1instrumentssymboltradessince) (TT-006).
 - `bestBid` / `bestAsk` are the top of book after the command, `null` for an empty side (MD-003).
 
 ## Subscriber obligations
