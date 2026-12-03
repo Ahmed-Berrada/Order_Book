@@ -82,6 +82,37 @@ class TransparencyConfigurationTest {
         });
     }
 
+    @Test
+    @Rulebook({"TT-007", "TT-004"})
+    void aDatedChangeAppliesFromItsDateAndLeavesTheTradesBeforeItAsPublished() {
+        runner().run(context -> {
+            MatchingService service = context.getBean(MatchingService.class);
+            service.submit("AAPL", new LimitOrder(Side.SELL, 10_000, 20_000)).join();
+            service.submit("AAPL", new LimitOrder(Side.BUY, 10_000, 10_000)).join();      // 1,000,000.00
+        });
+        // restarted with the thresholds recalibrated from the next day
+        runner().withPropertyValues("lob.transparency.changes[0].effective-from=2026-12-03",
+                "lob.transparency.changes[0].trading-day-end=17:00",
+                "lob.transparency.changes[0].instruments[0].symbol=AAPL",
+                "lob.transparency.changes[0].instruments[0].large-in-scale[0].minimum-value=2000000",
+                "lob.transparency.changes[0].instruments[0].large-in-scale[0].deferral=MINUTES_60").run(context -> {
+            assertThat(context).hasNotFailed();
+            AtomicLong clock = context.getBean(AtomicLong.class);
+            clock.set(Instant.parse("2026-12-03T10:00:00Z").toEpochMilli() * 1_000);
+            context.getBean(MatchingService.class).submit("AAPL", new LimitOrder(Side.BUY, 10_000, 10_000)).join();
+            clock.addAndGet(1);
+
+            assertThat(context.getBean(TradeController.class).trades("AAPL", null, 10).join().trades())
+                    .satisfiesExactly(before -> {
+                        assertThat(before.publicationTime()).isEqualTo(Instant.parse("2026-12-02T16:30:00Z"));
+                        assertThat(before.flags()).containsExactly("LRGS");
+                    }, after -> {
+                        assertThat(after.publicationTime()).isEqualTo(Instant.parse("2026-12-03T10:00:00Z"));
+                        assertThat(after.flags()).isEmpty();
+                    });
+        });
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
         "lob.transparency.mic=XL|MIC",
@@ -90,7 +121,12 @@ class TransparencyConfigurationTest {
         "lob.transparency.instruments[0].isin=US0378331006|ISIN",
         "lob.transparency.instruments[0].currency=euro|ISO 4217",
         "lob.transparency.instruments[0].large-in-scale[1].minimum-value=500000;lob.transparency.instruments[0].large-in-scale[1].deferral=END_OF_DAY|must increase",
-        "lob.transparency.trading-day-end=01:00|2:00 or later"})
+        "lob.transparency.trading-day-end=01:00|2:00 or later",
+        "lob.transparency.changes[0].effective-from=2027-04-01;lob.transparency.changes[1].effective-from=2027-03-01|date order",
+        "lob.transparency.changes[0].effective-from=2027-04-01;lob.transparency.changes[1].effective-from=2027-04-01|date order",
+        "lob.transparency.changes[0].effective-from=2027-04-01;lob.transparency.changes[0].instruments[0].symbol=TSLA|not a listed instrument",
+        "lob.transparency.changes[0].effective-from=2027-04-01;lob.transparency.changes[0].instruments[0].symbol=AAPL;lob.transparency.changes[0].instruments[1].symbol=AAPL|names AAPL twice",
+        "lob.transparency.changes[0].effective-from=2027-04-01;lob.transparency.changes[0].trading-day-end=01:00|2:00 or later"})
     @Rulebook("TT-010")
     void aRefusedSettingStopsTheVenue(String setting, String reason) {
         runner().withPropertyValues(setting.split(";")).run(context -> {
@@ -105,6 +141,8 @@ class TransparencyConfigurationTest {
         runner().withPropertyValues("lob.transparency.instruments[0].large-in-scale[1].minimum-value=2000000")
                 .run(context -> assertThat(context).hasFailed());
         runner().withPropertyValues("lob.transparency.instruments[0].large-in-scale[0].deferral=MINUTES_90")
+                .run(context -> assertThat(context).hasFailed());
+        runner().withPropertyValues("lob.transparency.changes[0].trading-day-end=17:00")    // no effective date
                 .run(context -> assertThat(context).hasFailed());
     }
 }

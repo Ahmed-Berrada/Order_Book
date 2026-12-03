@@ -1,6 +1,5 @@
 package io.github.ahmedberrada.lob.marketdata;
 
-import io.github.ahmedberrada.lob.core.TradeExecuted;
 import io.github.ahmedberrada.lob.journal.EventBatch;
 import io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy;
 import io.github.ahmedberrada.lob.service.EventListener;
@@ -13,7 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Predicate;
 
 /**
  * Publishes every instrument's level-2 book (ADR-0007): listens to the service's events, keeps one
@@ -32,12 +30,12 @@ public final class MarketDataPublisher implements EventListener {
 
     private static final class Channel {
         private final String symbol;
-        private final Predicate<TradeExecuted> deferred;
+        private final BookImage.Deferred deferred;
         private BookImage image;
         private final List<EventBatch> pending = new ArrayList<>();
         private final List<Subscriber> subscribers = new ArrayList<>();
 
-        Channel(String symbol, Predicate<TradeExecuted> deferred) {
+        Channel(String symbol, BookImage.Deferred deferred) {
             this.symbol = symbol;
             this.deferred = deferred;
         }
@@ -51,8 +49,9 @@ public final class MarketDataPublisher implements EventListener {
 
     /** With a policy, the trades it defers are left out of the updates (TT-006); without one, none is. */
     MarketDataPublisher(List<InstrumentConfig> instruments, TransparencyPolicy policy) {
-        instruments.forEach(i -> channels.put(i.symbol(), new Channel(i.symbol(), policy == null ? trade -> false
-                : trade -> policy.deferred(i.symbol(), i.tickSize(), trade))));
+        instruments.forEach(i -> channels.put(i.symbol(), new Channel(i.symbol(), policy == null
+                ? (timestamp, trade) -> false
+                : (timestamp, trade) -> policy.deferred(i.symbol(), i.tickSize(), timestamp, trade))));
     }
 
     /**

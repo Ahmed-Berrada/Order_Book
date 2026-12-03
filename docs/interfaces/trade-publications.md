@@ -38,12 +38,17 @@ CP=engine-core/target/engine-core-0.1.0-SNAPSHOT.jar:engine-journal/target/engin
 java -cp "$CP" io.github.ahmedberrada.lob.marketdata.transparency.TransparencyTool publications data/AAPL \
   --tick-size 0.01 --mic XLOB --isin US0378331005 --currency EUR \
   --large-in-scale 400000:MINUTES_60,800000:MINUTES_120,1500000:END_OF_DAY \
-  --time-zone UTC --trading-day-end 16:30 --date 2026-12-03
+  --time-zone UTC --trading-day-end 16:30 --date 2026-12-03 \
+  --from 2027-04-01 --large-in-scale 500000:MINUTES_60,1000000:MINUTES_120,2000000:END_OF_DAY
 ```
 
 The options are those of the venue's `lob.transparency` for the instrument; `--date` keeps the trades made public
 on that date in the venue's time zone, deferred trades of the day before included. Without `--isin`, the symbol;
-without `--large-in-scale`, every trade at once.
+without `--large-in-scale`, every trade at once. Each of the venue's dated changes (`lob.transparency.changes`,
+TT-007) is a `--from <date>`, followed by what it changes: `--large-in-scale`, `--time-zone`, `--trading-day-end`;
+what it leaves out stays as before it. A trade is written with the settings in force at its trade time, as the venue
+published it. `--tick-size`, `--mic`, `--isin`, `--currency` and `--date` hold for every date, so come before the
+first `--from`.
 
 ```
 publication_time_utc,trade_time_utc,transaction_id,instrument_id_type,instrument_id,price,currency,quantity,venue,flags
@@ -54,4 +59,4 @@ publication_time_utc,trade_time_utc,transaction_id,instrument_id_type,instrument
 Rows are in the order the trades became public, then by trade; `flags` holds the flags separated by spaces. The
 same journals and options give byte-identical output; the tool never writes to a journal. Exit codes: `0`; `1` an
 unreadable or incomplete journal (RS-007); `2` a usage error, a malformed MIC, ISIN, currency or thresholds
-included (TT-010).
+included, and changes out of date order (TT-010).

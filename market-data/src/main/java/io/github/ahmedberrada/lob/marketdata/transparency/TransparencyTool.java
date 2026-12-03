@@ -15,6 +15,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Writes the post-trade publications of one instrument from its journals, for audit (TT-009): every trade as the
@@ -25,10 +27,14 @@ import java.util.List;
  * lob-transparency publications &lt;instrument-directory&gt; --tick-size &lt;value&gt; --mic &lt;MIC&gt;
  *     [--currency &lt;ISO 4217&gt;] [--isin &lt;ISIN&gt;] [--large-in-scale &lt;minimum&gt;:&lt;deferral&gt;,...]
  *     [--time-zone &lt;zone&gt;] [--trading-day-end &lt;HH:mm&gt;] [--date &lt;yyyy-MM-dd&gt;]
+ *     [--from &lt;yyyy-MM-dd&gt; [--large-in-scale ...] [--time-zone ...] [--trading-day-end ...]]...
  * </pre>
  *
- * Prints CSV on standard output, in the order the trades became public; {@code --date} keeps those made public on
- * that date in the venue's time zone. Exit codes: 0 success; 1 unreadable journal; 2 usage error.
+ * Each {@code --from} starts the settings in force from that date, as the venue's dated changes do (TT-007): the
+ * {@code --large-in-scale}, {@code --time-zone} and {@code --trading-day-end} after it apply from then, the others
+ * stay as before it. Prints CSV on standard output, in the order the trades became public; {@code --date} keeps
+ * those made public on that date in the venue's time zone. Exit codes: 0 success; 1 unreadable journal; 2 usage
+ * error.
  */
 public final class TransparencyTool {
 
@@ -47,7 +53,11 @@ public final class TransparencyTool {
     private static final String USAGE_TEXT = "usage: lob-transparency publications <instrument-directory> "
             + "--tick-size <value> --mic <MIC> [--currency <code>] [--isin <ISIN>] "
             + "[--large-in-scale <minimum>:<deferral>,...] [--time-zone <zone>] [--trading-day-end <HH:mm>] "
-            + "[--date <yyyy-MM-dd>]";
+            + "[--date <yyyy-MM-dd>] [--from <yyyy-MM-dd> [--large-in-scale ...] [--time-zone ...] "
+            + "[--trading-day-end ...]]...";
+
+    /** The options that hold for every date, so given before any {@code --from}. */
+    private static final Set<String> UNDATED = Set.of("--tick-size", "--mic", "--currency", "--isin", "--date");
 
     private TransparencyTool() {
     }
@@ -56,9 +66,29 @@ public final class TransparencyTool {
         System.exit(run(args, System.out, System.err));
     }
 
-    /** The options; {@code instrument} describes the journal's instrument, whatever its symbol. */
-    private record Arguments(Path directory, BigDecimal tickSize, String mic, TradingCalendar calendar,
-            InstrumentTransparency instrument, LocalDate date) {
+    /**
+     * The settings from a date: the first, from none, in force since forever.
+     *
+     * @param largeInScale {@code null} in a change that keeps the thresholds before it
+     */
+    private record Settings(LocalDate from, TradingCalendar calendar, LargeInScale largeInScale) {
+    }
+
+    /** The options; {@code isin} and {@code currency} are the journal's instrument's, whatever its symbol. */
+    private record Arguments(Path directory, BigDecimal tickSize, String mic, String isin, String currency,
+            List<Settings> settings, LocalDate date) {
+
+        /** The policy of the options for the instrument {@code symbol}. */
+        TransparencyPolicy policy(String symbol) {
+            Settings first = settings.getFirst();
+            TransparencyPolicy policy = TransparencyPolicy.of(mic, first.calendar(), List.of(
+                    new InstrumentTransparency(symbol, isin, currency, first.largeInScale())));
+            for (Settings change : settings.subList(1, settings.size())) {
+                policy = policy.changedFrom(change.from(), change.calendar(),
+                        change.largeInScale() == null ? Map.of() : Map.of(symbol, change.largeInScale()));
+            }
+            return policy;
+        }
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
@@ -71,11 +101,10 @@ public final class TransparencyTool {
             return USAGE;
         }
         List<TradePublication> publications = new ArrayList<>();
+        TransparencyPolicy policy;
         try (EventJournal journal = EventJournal.open(arguments.directory())) {
             String symbol = journal.instrument() == null ? "" : journal.instrument().symbol();
-            InstrumentTransparency given = arguments.instrument();
-            TransparencyPolicy policy = TransparencyPolicy.of(arguments.mic(), arguments.calendar(), List.of(
-                    new InstrumentTransparency(symbol, given.isin(), given.currency(), given.largeInScale())));
+            policy = arguments.policy(symbol);
             for (EventBatch batch = journal.next(); batch != null; batch = journal.next()) {
                 publications.addAll(TradePublications.of(policy, symbol, arguments.tickSize(), batch));
             }
@@ -86,8 +115,8 @@ public final class TransparencyTool {
         publications.sort(Comparator.comparingLong(TradePublication::publicationTimeMicros)
                 .thenComparingLong(TradePublication::eventSequence));
         StringBuilder file = new StringBuilder(HEADER).append('\n');
-        ZoneId zone = arguments.calendar().zone();
         for (TradePublication p : publications) {
+            ZoneId zone = policy.version(p.publicationTimeMicros()).calendar().zone();
             if (arguments.date() != null && !TradingCalendar.instant(p.publicationTimeMicros()).atZone(zone)
                     .toLocalDate().equals(arguments.date())) {
                 continue;
@@ -112,23 +141,35 @@ public final class TransparencyTool {
         String mic = null;
         String currency = InstrumentTransparency.DEFAULT_CURRENCY;
         String isin = null;
-        LargeInScale largeInScale = LargeInScale.NONE;
-        ZoneId zone = ZoneOffset.UTC;
-        LocalTime dayEnd = LocalTime.of(16, 30);
         LocalDate date = null;
+        List<LocalDate> froms = new ArrayList<>();
+        froms.add(null);
+        List<ZoneId> zones = new ArrayList<>(List.of(ZoneOffset.UTC));
+        List<LocalTime> dayEnds = new ArrayList<>(List.of(LocalTime.of(16, 30)));
+        List<LargeInScale> thresholds = new ArrayList<>(List.of(LargeInScale.NONE));
         for (int i = 2; i < args.length; i += 2) {
             if (i + 1 >= args.length) {
                 throw new IllegalArgumentException("missing value for " + args[i]);
             }
             String value = args[i + 1];
+            int last = froms.size() - 1;
+            if (last > 0 && UNDATED.contains(args[i])) {
+                throw new IllegalArgumentException(args[i] + " applies to every date: give it before --from");
+            }
             switch (args[i]) {
+                case "--from" -> {
+                    froms.add(LocalDate.parse(value));
+                    zones.add(zones.getLast());
+                    dayEnds.add(dayEnds.getLast());
+                    thresholds.add(null);
+                }
+                case "--large-in-scale" -> thresholds.set(last, LargeInScale.parse(value));
+                case "--time-zone" -> zones.set(last, ZoneId.of(value));
+                case "--trading-day-end" -> dayEnds.set(last, LocalTime.parse(value));
                 case "--tick-size" -> tickSize = decimal(value);
                 case "--mic" -> mic = value;
                 case "--currency" -> currency = value;
                 case "--isin" -> isin = value;
-                case "--large-in-scale" -> largeInScale = LargeInScale.parse(value);
-                case "--time-zone" -> zone = ZoneId.of(value);
-                case "--trading-day-end" -> dayEnd = LocalTime.parse(value);
                 case "--date" -> date = LocalDate.parse(value);
                 default -> throw new IllegalArgumentException("unknown option " + args[i]);
             }
@@ -139,11 +180,15 @@ public final class TransparencyTool {
         if (mic == null) {
             throw new IllegalArgumentException("--mic must be given");
         }
-        TradingCalendar calendar = new TradingCalendar(zone, dayEnd);
+        List<Settings> settings = new ArrayList<>();
+        for (int i = 0; i < froms.size(); i++) {
+            settings.add(new Settings(froms.get(i), new TradingCalendar(zones.get(i), dayEnds.get(i)),
+                    thresholds.get(i)));
+        }
+        Arguments arguments = new Arguments(directory, tickSize, mic, isin, currency, settings, date);
         // checked now, so that a wrong option is a usage error: the symbol is the journal's, once it is read
-        TransparencyPolicy.of(mic, calendar, List.of());
-        return new Arguments(directory, tickSize, mic, calendar,
-                new InstrumentTransparency("-", isin, currency, largeInScale), date);
+        arguments.policy("-");
+        return arguments;
     }
 
     private static BigDecimal decimal(String value) {

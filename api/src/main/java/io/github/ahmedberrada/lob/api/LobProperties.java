@@ -61,33 +61,88 @@ public record LobProperties(
      * @param tradingDayEnd when each trading day ends, Monday to Friday, local time
      * @param instruments   each instrument's settings; an instrument left out has no ISIN, prices in EUR, and every
      *                      trade published at once
+     * @param changes       the dated changes of these settings, in date order: those above are in force until the
+     *                      first, each change from its date on (TT-007)
      */
     public record TransparencyProperties(@DefaultValue("XLOB") @NotBlank String mic,
             @DefaultValue("UTC") @NotNull java.time.ZoneId timeZone,
             @DefaultValue("16:30") @NotNull java.time.LocalTime tradingDayEnd,
-            @DefaultValue List<@Valid InstrumentTransparencyProperties> instruments) {
+            @DefaultValue List<@Valid InstrumentTransparencyProperties> instruments,
+            @DefaultValue List<@Valid TransparencyChangeProperties> changes) {
 
         /**
          * The policy these properties describe.
          *
          * @throws IllegalArgumentException if an identifier is malformed, an instrument is not listed or is configured
-         *                                  twice, or its thresholds do not increase with their deferrals (TT-010)
+         *                                  twice, its thresholds do not increase with their deferrals, or the changes
+         *                                  are not in date order (TT-010)
          */
         public io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy policy(
                 java.util.Set<String> listed) {
             List<io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency> settings =
                     new java.util.ArrayList<>();
             for (InstrumentTransparencyProperties instrument : instruments) {
-                if (!listed.contains(instrument.symbol())) {
-                    throw new IllegalArgumentException("lob.transparency names " + instrument.symbol()
-                            + ", which is not a listed instrument (TT-010)");
-                }
+                checkListed(listed, instrument.symbol());
                 settings.add(instrument.settings());
             }
-            return io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy.of(mic,
-                    new io.github.ahmedberrada.lob.marketdata.transparency.TradingCalendar(timeZone, tradingDayEnd),
+            var calendar = new io.github.ahmedberrada.lob.marketdata.transparency.TradingCalendar(timeZone,
+                    tradingDayEnd);
+            var policy = io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy.of(mic, calendar,
                     settings);
+            for (TransparencyChangeProperties change : changes) {
+                calendar = new io.github.ahmedberrada.lob.marketdata.transparency.TradingCalendar(
+                        change.timeZone() == null ? calendar.zone() : change.timeZone(),
+                        change.tradingDayEnd() == null ? calendar.dayEnd() : change.tradingDayEnd());
+                java.util.Map<String, io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale> thresholds =
+                        new java.util.HashMap<>();
+                for (ThresholdChangeProperties instrument : change.instruments()) {
+                    checkListed(listed, instrument.symbol());
+                    if (thresholds.put(instrument.symbol(), largeInScale(instrument.largeInScale())) != null) {
+                        throw new IllegalArgumentException("the change of " + change.effectiveFrom() + " names "
+                                + instrument.symbol() + " twice (TT-010)");
+                    }
+                }
+                policy = policy.changedFrom(change.effectiveFrom(), calendar, thresholds);
+            }
+            return policy;
         }
+
+        private static void checkListed(java.util.Set<String> listed, String symbol) {
+            if (!listed.contains(symbol)) {
+                throw new IllegalArgumentException("lob.transparency names " + symbol
+                        + ", which is not a listed instrument (TT-010)");
+            }
+        }
+    }
+
+    /**
+     * A change of the transparency settings from a date (TT-007), such as ESMA's annual recalibration of the
+     * thresholds. What it leaves out stays as before it.
+     *
+     * @param effectiveFrom the first day it applies to, from its start in the venue's time zone before the change; a
+     *                      trade before keeps the settings it was published with
+     * @param timeZone      the venue's new time zone; left out, unchanged
+     * @param tradingDayEnd the new end of the trading day; left out, unchanged
+     * @param instruments   the instruments whose thresholds change, with all their new thresholds
+     */
+    public record TransparencyChangeProperties(@NotNull java.time.LocalDate effectiveFrom, java.time.ZoneId timeZone,
+            java.time.LocalTime tradingDayEnd, @DefaultValue List<@Valid ThresholdChangeProperties> instruments) {
+    }
+
+    /**
+     * An instrument's large-in-scale thresholds from a change on: they replace all its thresholds before it, its ISIN
+     * and currency unchanged; none, every trade published at once (TT-004).
+     */
+    public record ThresholdChangeProperties(@NotBlank String symbol,
+            @DefaultValue List<@Valid LargeInScaleProperties> largeInScale) {
+    }
+
+    private static io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale largeInScale(
+            List<LargeInScaleProperties> tiers) {
+        return new io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale(tiers.stream()
+                .map(t -> new io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale.Tier(
+                        t.minimumValue(), t.deferral()))
+                .toList());
     }
 
     /**
@@ -104,10 +159,7 @@ public record LobProperties(
 
         io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency settings() {
             return new io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency(symbol, isin,
-                    currency, new io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale(largeInScale.stream()
-                            .map(t -> new io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale.Tier(
-                                    t.minimumValue(), t.deferral()))
-                            .toList()));
+                    currency, LobProperties.largeInScale(largeInScale));
         }
     }
 

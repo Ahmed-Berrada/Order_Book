@@ -50,12 +50,21 @@ public holidays: a holiday on a weekday counts as a trading day.
 binary alike; the change it makes to the book is published as any other (MD-006), since the book is pre-trade data
 published in real time. The trades endpoint serves a publication only once the venue's time is past its publication
 time, read from the venue's clock (the `TimeSource` that stamps commands), never computed from the time of a request
-or of a restart. Nothing else the venue makes public shows a trade's price or quantity: books, instruments and
+or of a restart. The venue's clock is one for every instrument and the endpoint, and never goes back: it is the
+highest reading of the system clock so far, held while the system clock is stepped back (NTP) until it catches up. So
+no command is stamped before a time the endpoint has already served, and a follower of `next` misses no trade. Nothing else the venue makes public shows a trade's price or quantity: books, instruments and
 order status do not (ADR-0029 §4).
 
-**TT-007: Kept across a restart.** The publications are derived from the event journals: when the venue starts, it
-reads each instrument's event journal up to the commands its recovered state includes, then follows new commands.
-A trade deferred before a restart is published at its time after it, with the same content (TT-002).
+**TT-007: Kept across a restart, and across a change of settings.** The publications are derived from the event
+journals: when the venue starts, it reads each instrument's event journal up to the commands its recovered state
+includes, then follows new commands. A trade deferred before a restart is published at its time after it, with the
+same content (TT-002). The thresholds and the calendar (time zone, end of the trading day) are versioned: the
+settings configured first are in force since forever, and each dated change from the start of its date, in the
+venue's time zone before it. A trade is published with the settings in force at its trade time, so a change, ESMA's
+annual recalibration of the thresholds for one, applies to the trades from its date and leaves those before it as
+they were published, or are due to be, across any restart. A change is added with a date after the last trade, never
+by editing settings already in force: editing them would change what was published. The ISIN, the currency and the
+MIC are not versioned.
 
 ## Flags
 
@@ -73,11 +82,14 @@ publication was deferred (TT-004), and no other:
 ## Audit and configuration
 
 **TT-009: Audit file.** `TransparencyTool publications` writes every publication of an instrument from its journals,
-as CSV, in the order they became public, optionally those of one date in the venue's time zone. It never writes to
+as CSV, in the order they became public, optionally those of one date in the venue's time zone. It takes the same
+settings as the venue, dated changes included (`--from`), so it shows what the venue published. It never writes to
 a journal, and the same journals and options always give byte-identical output.
 
 **TT-010: Settings checked.** The venue does not start if a transparency setting is wrong: a MIC that is not four
 capital letters or digits (ISO 10383), an ISIN whose check digit fails (ISO 6166), a currency that is not three
 capital letters (ISO 4217), an instrument that is not listed or is configured twice, a threshold that is not
-positive, thresholds that do not increase with their deferrals, or a trading day ending before 02:00. The tool
+positive, thresholds that do not increase with their deferrals, a trading day ending before 02:00, or dated changes
+(TT-007) without a date, not in date order, on the same date twice, naming an instrument twice, or coming into force
+before the change dated before them (changes a day apart, the time zone moved more than 24 hours east). The tool
 refuses the same options as a usage error.

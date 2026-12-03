@@ -39,6 +39,19 @@ whole (TT-010): increasing thresholds, each deferring longer than the one below.
 code, which this project could not check against the regulation's current text, and which ESMA's annual
 recalibration would leave behind.
 
+ESMA recalibrates the bands every year (FITRS, applicable from 1 April), so an instrument's thresholds change while
+its trades of the year before stay as they were published. The settings are therefore versioned: those configured
+first are in force since forever, and `lob.transparency.changes` lists dated changes, each with the thresholds of
+the instruments it changes, and optionally a new time zone or end of trading day. A change applies from the start of
+its date in the venue's time zone before it, and a trade is evaluated with the settings in force at its trade time
+(TT-007). Without this, a restart with new thresholds or a new calendar would recompute every past publication: a
+trade already shown could move after a follower's cursor and be shown twice, or a deferred one move before it and be
+missed, and the audit file would no longer show what was published. Changes must be in date order, each date once,
+and are checked at start (TT-010); the audit tool takes them as `--from` options. Rejected: a date of the trade in UTC
+(the trading day is the venue's), and recording each publication time when it is computed, a second record to keep
+in step with the journal. The ISIN, the currency and the MIC are not versioned: an ISIN or a currency that changes is
+a new instrument.
+
 The end of the trading day is the configured time in the venue's time zone, Monday to Friday. A trade too close to
 it, or after it, is published at noon of the next trading day (TT-005): this is how the project reads art. 15(2) and
 the end-of-day timing of Table 4; a 60- or 120-minute deferral runs to its end even past the close, because a
@@ -61,6 +74,15 @@ the `TimeSource` that stamps commands, then queues a read behind the instrument'
 trade stamped before `T` has reached the publications, and the response holds those public by `T - 1 µs`. A trade
 whose time is `T` itself may still be on its way, hence the microsecond. So a cursor (`next`) misses no trade and
 repeats none, and a deferred trade is shown only from its publication time (TT-006).
+
+That holds only if no command is stamped below a time already served. Each instrument's journal stamps
+`max(now, last timestamp)` (RS-006), which keeps one instrument's stamps in order but not below the endpoint's
+reading: after an NTP step back, a trade could be stamped, and published, before a `next` already returned. The
+venue's `TimeSource` is therefore one clock for the whole venue, shared by the engine and the endpoint, that never
+goes back: the running maximum of the system clock, held while the system clock is behind. Across a restart the
+journals' last timestamps still keep each instrument's stamps in order, but a horizon served before the restart is
+not remembered: a venue restarted with its clock behind the time it stopped could stamp a trade before a `next`
+already given. The operator starts the venue with a synchronised clock, as RTS 25 asks anyway.
 
 Every other channel was audited:
 
