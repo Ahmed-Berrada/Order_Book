@@ -195,4 +195,25 @@ class CreditLimitsTest {
                 .withMessageContaining("RK-014");
         assertThat(new CreditLimits(Map.of(), Map.of(7L, Map.of()), Map.of()).isEmpty()).isTrue();
     }
+
+    @Test
+    @Rulebook("RK-014")
+    void aReplaceByTraderZeroIsReservedOnTheInstrumentAgainstTheOrdersTraderOnly() {
+        assertThat(traders.hasLimitedTraders(7)).isTrue();
+        assertThat(traders.hasLimitedTraders(8)).isTrue();
+        assertThat(traders.hasLimitedTraders(9)).isFalse();
+        assertThat(new CreditLimits(Map.of(7L, BigDecimal.TEN), Map.of("AAPL", AAPL)).hasLimitedTraders(7)).isFalse();
+        CreditLimits.Reservation replace = traders.reserveForTrader("AAPL", new ReplaceOrder(1, 100, 5), 7, 3);
+        assertThat(traders.exposure(7, 3)).isEqualByComparingTo("5.00");
+        assertThat(traders.exposure(7)).as("reserved at ingress already").isZero();
+        assertRefused(() -> traders.reserveForTrader("AAPL", new ReplaceOrder(1, 100, 2), 7, 3));
+        traders.release(replace);
+        assertThat(traders.exposure(7, 3)).isZero();
+        assertThat(traders.reserveForTrader("AAPL", new ReplaceOrder(1, 100, 500), 7, 9))
+                .as("a trader with no limit").isSameAs(CreditLimits.Reservation.NONE);
+        assertThat(traders.reserveForTrader("AAPL", new ReplaceOrder(1, 100, 500), 9, 3))
+                .as("a member with no limits").isSameAs(CreditLimits.Reservation.NONE);
+        assertThat(traders.reserveForTrader("AAPL", new ReplaceOrder(1, 100, 500), 7, 0))
+                .isSameAs(CreditLimits.Reservation.NONE);
+    }
 }

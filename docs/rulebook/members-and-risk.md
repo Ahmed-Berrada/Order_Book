@@ -193,9 +193,10 @@ as RK-008 reckons the member's, over its own open orders and parked stops and it
 instrument's last trade price, and what an order could add at the same prices. An order sets aside what it could add
 against both limits or neither, and gives both back once its instrument has reported. A trader's limit only narrows its
 member's, which still counts every trader's orders, and a member without a limit of its own may have limited traders.
-Trader `0`, the member itself, has only the member's limit. A replace by trader `0` of a trader's order (MB-007) counts
-against the member's limit only until its instrument reports, since the order's trader is known to the instrument
-alone; the order then counts as its trader's. Everything else in RK-008 holds for the trader's limit too: an entry
+Trader `0`, the member itself, has only the member's limit. A replace by trader `0` of a limited trader's order
+(MB-007) is checked against both: the member's limit before the instrument, the trader's on the instrument, which alone
+knows the order's trader, before the replace is journaled; refused with `CREDIT_LIMIT` if it would take the trader over,
+it is not journaled and counts as no message (OE-008, OE-009). Everything else in RK-008 holds for the trader's limit too: an entry
 limit at the prices of the moment, cancels never refused, nothing cancelled when prices move.
 
 ## Sessions
