@@ -58,8 +58,8 @@ with the RTS 22 fields 57 to 60 (phase 5h), never in the engine or its journal.
 ### 6. One FIX session per trader, for now
 
 A session acts for one trader, configured under its member; the member's own sessions act for trader `0`. A trader
-on a shared session (FIX party tags per order) and a kill switch per session are left for later: with one session
-per trader, the trader's kill switch is the session's. Two sessions for one trader stop the venue from starting.
+on a shared session (FIX party tags per order) is left for later. With one session per trader, the trader's kill
+switch is the session's (§10). Two sessions for one trader stop the venue from starting.
 
 ### 7. A replace is checked against the trader of the order
 
@@ -90,10 +90,27 @@ back. Only traders with throttles of their own are counted on their own, so a ve
 more than a map lookup. Rejected: dividing the member's limits between its traders, which would leave a quiet trader's
 share unused and need a share configured for each.
 
+### 10. A session's kill switch is its trader's, and a block of the session (amended 2026-12-03)
+
+RTS 6 art. 12 asks that a venue can cancel the orders of a session. The journal records who entered an order, the
+member and the trader, not the session: a session in the journal would change every command record and the
+replication stream for what §6 already gives, since each trader has exactly one session. So the kill switch of a
+session (RK-015) blocks the session in the gateway, logging it out at once and rejecting its Logon and any order it
+still sends, and, for a trader's session, is the trader's kill switch (RK-012) in every instrument, journaled. It
+covers more than the session: the trader's REST orders are cancelled and refused too, since they are the same
+principal's. The member's own session cancels nothing: trader `0`'s orders cannot be told from the member's REST
+orders, and cancelling all the member's would reach its traders. The operator has the member's mass cancel and kill
+switch for that. The session is blocked first, so no order of it is accepted after the cancels.
+
+Rejected: cancelling the orders the gateway remembers a session entered. Its memory of them is lost at a restart and
+misses orders still in flight, so the switch would be best effort where a kill switch must be complete. The block of
+the session itself is in memory too and a restart lifts it; the trader's suspension stays.
+
 ## Consequences
 
 - ➕ Limits, positions and kill switches per trader replay exactly and are in every snapshot.
 - ➕ Old journals and snapshots read unchanged, as trader `0`; journals are not rewritten, seals and replication hold.
 - ➕ One mechanism for REST (users, tokens, `X-Trader-Id`) and FIX (a session per trader).
 - ➖ No downgrade once version 10 records are written.
-- ➖ No per-session kill switch, no trader per order on a shared FIX session.
+- ➖ A member's own session's kill switch cancels none of its orders, and a restart lifts a session's block.
+- ➖ No trader per order on a shared FIX session.

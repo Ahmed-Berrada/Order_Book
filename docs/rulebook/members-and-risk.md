@@ -197,3 +197,22 @@ Trader `0`, the member itself, has only the member's limit. A replace by trader 
 against the member's limit only until its instrument reports, since the order's trader is known to the instrument
 alone; the order then counts as its trader's. Everything else in RK-008 holds for the trader's limit too: an entry
 limit at the prices of the moment, cancels never refused, nothing cancelled when prices move.
+
+## Sessions
+
+**RK-015: Session kill switch.** The operator may suspend a member's FIX session (`PUT
+/api/v1/fix/sessions/{compId}/suspension`): the session is logged out at once with `Text=SESSION_SUSPENDED`, its Logon
+is rejected, and any new order or replace it still sends before it is logged out is refused with `SESSION_SUSPENDED`
+before it reaches an instrument; its cancels and mass cancels are still processed. The venue's journal records who
+entered an order, member and trader, not through which session, and each trader has exactly one session (ADR-0027
+§6), so what is cancelled is what that session's principal, member and trader, owns:
+- the session of a trader other than `0` also suspends that trader in every instrument (RK-012): all its open orders,
+  entered over FIX or REST, are cancelled with `KILL_SWITCH`, and its new orders over REST are refused with
+  `TRADER_SUSPENDED` too;
+- the member's own session, trader `0`, cancels nothing: its orders cannot be told apart from those the member itself
+  enters over REST. The operator cancels them with the member's mass cancel (RK-006) or its kill switch (RK-004).
+
+Resuming (`DELETE`) resumes the trader of a trader's session in every instrument, then lets the session log on
+again. The block of the session itself is kept in memory: a restart of the venue lifts it, while a trader's suspension
+is journaled and stays (RK-012). A session suspended with its trader may be logged on again only through this
+endpoint; resuming the trader alone (RK-012) does not unblock its session.
