@@ -349,4 +349,35 @@ class FailureMappingTest {
         application.resume(SESSION);
         assertThat(application.isSuspended(SESSION)).isFalse();
     }
+
+    @Test
+    @Rulebook("RK-015")
+    void aSessionSuspendedWhileItLogsOnIsLoggedOutAsSoonAsItIsOn() throws Exception {
+        SessionID id = new SessionID(FixGateway.BEGIN_STRING, "LOB", "RACING");
+        quickfix.SessionSettings settings = new quickfix.SessionSettings();
+        settings.setString(id, "ConnectionType", "acceptor");
+        settings.setString(id, "NonStopSession", "Y");
+        settings.setString(id, "UseDataDictionary", "N");
+        quickfix.Session session = new quickfix.DefaultSessionFactory(application, new quickfix.MemoryStoreFactory(),
+                null, new quickfix.DefaultMessageFactory()).create(id, settings);
+        try {
+            when(service.instruments()).thenReturn(List.of(FixVenue.AAPL));
+            when(service.isHalted("AAPL")).thenReturn(true);
+            application.suspend(id);
+            assertThat(session.isEnabled()).as("logged out though not logged on yet").isFalse();
+            session.logon();                            // a Logon accepted just before the suspension completes
+            sent.clear();
+            application.onLogon(id);
+            assertThat(session.isEnabled()).as("logged out again at once").isFalse();
+            assertThat(sent).as("told nothing").isEmpty();
+
+            application.resume(id);
+            assertThat(session.isEnabled()).isTrue();
+            application.onLogon(id);
+            assertThat(session.isEnabled()).isTrue();
+            assertThat(sent).as("the instruments' statuses (FS-002)").hasSize(1);
+        } finally {
+            session.close();
+        }
+    }
 }
