@@ -133,6 +133,21 @@ public final class MatchingService implements AutoCloseable {
             IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted,
             Map<Long, java.math.BigDecimal> creditLimits, Map<Long, Map<Long, java.math.BigDecimal>> traderCreditLimits)
             throws IOException {
+        return start(dataDirectory, instruments, options, timeSource, queueCapacity, observer, limits, memberLimits,
+                restricted, creditLimits, traderCreditLimits, Map.of());
+    }
+
+    /**
+     * Like {@link #start(Path, List, JournalOptions, TimeSource, int, CommandObserver, IngressLimits, Map, Map, Map,
+     * Map)}, some traders with throttles of their own, applied in addition to their member's (OE-011).
+     *
+     * @param traderLimits for each member, the throttles of its traders that have their own; each trader other than 0
+     */
+    public static MatchingService start(Path dataDirectory, List<InstrumentConfig> instruments,
+            JournalOptions options, TimeSource timeSource, int queueCapacity, CommandObserver observer,
+            IngressLimits limits, Map<Long, IngressLimits> memberLimits, Map<Long, java.util.Set<String>> restricted,
+            Map<Long, java.math.BigDecimal> creditLimits, Map<Long, Map<Long, java.math.BigDecimal>> traderCreditLimits,
+            Map<Long, Map<Long, IngressLimits>> traderLimits) throws IOException {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         Objects.requireNonNull(observer, "observer");
         Objects.requireNonNull(limits, "limits");
@@ -159,7 +174,7 @@ public final class MatchingService implements AutoCloseable {
         Map<String, SymbolWorker> workers = new LinkedHashMap<>();
         Map<String, RecoveryReport> recoveries = new LinkedHashMap<>();
         List<EventListener> listeners = new CopyOnWriteArrayList<>();
-        Throttles throttles = new Throttles(limits, memberLimits, timeSource);
+        Throttles throttles = new Throttles(limits, memberLimits, traderLimits, timeSource);
         listeners.add(throttles);                   // counts trades for OE-009, after they are durable
         try {
             for (InstrumentConfig config : bySymbol.values()) {
@@ -207,7 +222,7 @@ public final class MatchingService implements AutoCloseable {
      * Like {@link #submit(String, Command, long, Object)}, on behalf of a trader of a member (MB-005): the trader's
      * limits apply after the member's (RK-010), and the journal records the trader with the command. Trader 0 is the
      * member itself. Restrictions, credit and throttles stay the member's (RK-007, RK-008, OE-008 to OE-010); a trader's
-     * own credit limit applies after its member's (RK-014).
+     * own credit limit and throttles apply after its member's (RK-014, OE-011).
      *
      * @throws IllegalArgumentException if the member or trader ID is negative, or a trader other than 0 is named
      *                                  for member 0
@@ -231,7 +246,7 @@ public final class MatchingService implements AutoCloseable {
             } catch (RequestRefusedException e) {
                 return CompletableFuture.failedFuture(e);
             }
-            RequestRefusedException refusal = throttles.check(symbol, command, memberId);
+            RequestRefusedException refusal = throttles.check(symbol, command, memberId, traderId);
             if (refusal != null) {
                 credit.release(reservation);
                 try {
@@ -243,7 +258,7 @@ public final class MatchingService implements AutoCloseable {
             }
             CompletableFuture<EventBatch> result = worker.submit(command, memberId, traderId, context, reservation);
             if (result.isCompletedExceptionally()) {
-                throttles.release(symbol, command, memberId);    // refused before the queue: not a message
+                throttles.release(symbol, command, memberId, traderId);  // refused before the queue: not a message
             }
             if (reservation != CreditLimits.Reservation.NONE) {
                 result.whenComplete((batch, failure) -> {

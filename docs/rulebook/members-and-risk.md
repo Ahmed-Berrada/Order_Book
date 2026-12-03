@@ -138,7 +138,7 @@ is `process(command, member, 0)`, and trader `0` is the member itself. A negativ
 `0` for member `0`, is not accepted (the call throws). Everything that applies to a member applies to all its traders:
 its limits and checks (RK-002), its suspension (RK-004), its position (RK-003), its restricted instruments (RK-007),
 its credit limit (RK-008) and its throttles (OE-008 to OE-010), which its traders share; a trader may also
-have a credit limit of its own (RK-014).
+have a credit limit (RK-014) and throttles (OE-011) of its own.
 
 **MB-006: Attribution to traders.** A resting order and a parked stop order keep the trader that entered them,
 through replaces and releases. `TradeExecuted` carries `takerTraderId` and `makerTraderId`, and `MassCancelled` the

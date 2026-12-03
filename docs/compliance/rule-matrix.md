@@ -6,7 +6,7 @@ of every module's tests. Do not edit by hand: change a rule or a test, then run 
 
 Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 
-**173 rules, 173 in force, 0 draft.**
+**174 rules, 174 in force, 0 draft.**
 
 | Rule | Title | Chapter | Status | Verified by |
 |---|---|---|---|---|
@@ -91,6 +91,7 @@ Regulation to rules: [regulatory-mapping.md](regulatory-mapping.md).
 | `OE-008` | Message rate | [order-entry](../rulebook/order-entry.md) | in force | FailureMappingTest#aThrottledReplaceIsACancelRejectWithTheReason, FailureMappingTest#throttledOrdersAreRejectionsWithTheReason, MatchingServiceTest#tradersRunUnderTheirOwnLimitsAndShareTheirMembersCreditAndThrottles, RefusalMappingTest#aThrottledMemberIsToldWhenToRetry and 5 more |
 | `OE-009` | Order-to-trade ratio | [order-entry](../rulebook/order-entry.md) | in force | FailureMappingTest#aThrottledReplaceIsACancelRejectWithTheReason, FailureMappingTest#throttledOrdersAreRejectionsWithTheReason, RefusalMappingTest#aMemberOverItsOrderToTradeRatioIsToldWhenTheDayEnds, ThrottlesTest#aCommandTheInstrumentRefusesGivesBackWhatItCounted and 3 more |
 | `OE-010` | A member's own throttles | [order-entry](../rulebook/order-entry.md) | in force | ThrottlesTest#aMemberWithLimitsOfItsOwnIsThrottledByThemAndTheOthersByTheVenues, ThrottlesTest#tradesAreCountedWhenOnlyAMemberHasAnOrderToTradeLimit |
+| `OE-011` | A trader's own throttles | [order-entry](../rulebook/order-entry.md) | in force | ThrottlesTest#aCommandTheInstrumentRefusesGivesBackWhatItCountedForItsTraderToo, ThrottlesTest#aTraderWithThrottlesOfItsOwnIsThrottledByThemAndByItsMembers, ThrottlesTest#aTradersOrderToTradeRatioCountsItsOwnMessagesAndTradesPerInstrumentAndDay |
 | `OT-001` | Time in force | [order-types](../rulebook/order-types.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, OrderTypesFixTest#marketOrdersAreImmediateOrCancelAndRefuseGoodTillCancel, OrderTypesTest#defaultsAreGoodTillCancelledForLimitAndImmediateOrCancelForMarket, OrderTypesTest#iocLimitTradesWhatItCanAndCancelsTheRest and 1 more |
 | `OT-002` | IOC | [order-types](../rulebook/order-types.md) | in force | MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, OrderApiTest#iocAndFokOrders, OrderTypesFixTest#iocAndFokOrders, OrderTypesTest#iocLimitTradesWhatItCanAndCancelsTheRest and 2 more |
 | `OT-003` | FOK | [order-types](../rulebook/order-types.md) | in force | IcebergTest#fokCountsHiddenQuantity, MatchingEnginePropertyTest#producesExactlyTheSameEventsAsTheReferenceModel, OrderApiTest#iocAndFokOrders, OrderTypesFixTest#iocAndFokOrders and 5 more |
