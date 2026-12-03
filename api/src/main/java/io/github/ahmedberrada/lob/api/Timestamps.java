@@ -11,6 +11,15 @@ final class Timestamps {
     }
 
     static Instant of(EventBatch batch) {
-        return Instant.EPOCH.plus(batch.timestampMicros(), ChronoUnit.MICROS);
+        return of(batch.timestampMicros());
+    }
+
+    static Instant of(long micros) {
+        return Instant.EPOCH.plus(micros, ChronoUnit.MICROS);
+    }
+
+    /** An instant in microseconds since the epoch, any finer part dropped. */
+    static long micros(Instant instant) {
+        return Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1_000_000L), instant.getNano() / 1_000);
     }
 }

@@ -2,7 +2,9 @@ package io.github.ahmedberrada.lob.api;
 
 import io.github.ahmedberrada.lob.journal.JournalOptions;
 import io.github.ahmedberrada.lob.journal.TimeSource;
+import io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy;
 import io.github.ahmedberrada.lob.service.CommandObserver;
+import io.github.ahmedberrada.lob.service.InstrumentConfig;
 import io.github.ahmedberrada.lob.service.MatchingService;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
@@ -19,9 +21,19 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(LobProperties.class)
 class VenueConfiguration {
 
+    /**
+     * The venue's clock: it stamps every command (RS-006) and decides which trade publications are due (TT-006). A
+     * test replaces it with a {@code @Primary} one.
+     */
+    @Bean
+    TimeSource venueTimeSource() {
+        return TimeSource.system();
+    }
+
+    /** {@code transparency} only orders the beans: a transparency setting refused stops the venue first (TT-010). */
     @Bean(destroyMethod = "close")
-    MatchingService matchingService(LobProperties properties, ObjectProvider<MeterRegistry> registry)
-            throws IOException {
+    MatchingService matchingService(LobProperties properties, ObjectProvider<MeterRegistry> registry,
+            TimeSource timeSource, TransparencyPolicy transparency) throws IOException {
         properties.traderIds();                 // AC-016: a trader configured twice under its member stops the venue
         properties.fixMemberIds();              // and so does a CompID configured twice
         MeterRegistry meters = registry.getIfAvailable();
@@ -29,9 +41,20 @@ class VenueConfiguration {
                 new JournalOptions(properties.fsync(), properties.snapshotInterval(),
                         properties.journalSeal() == null ? null : properties.journalSeal().sealing(),
                         properties.replication() == null ? null : properties.replication().target()),
-                TimeSource.system(), properties.queueCapacity(),
+                timeSource, properties.queueCapacity(),
                 meters == null ? CommandObserver.NONE : new MicrometerCommandObserver(meters),
                 properties.throttle().limits(), properties.memberThrottles(), properties.restrictedInstruments(),
                 properties.creditLimits(), properties.traderCreditLimits(), properties.traderThrottles());
+    }
+
+    /** The venue's post-trade transparency (ADR-0029); a setting refused stops the venue (TT-010). */
+    @Bean
+    static TransparencyPolicy transparencyPolicy(LobProperties properties) {
+        try {
+            return properties.transparency().policy(properties.instrumentConfigs().stream()
+                    .map(InstrumentConfig::symbol).collect(java.util.stream.Collectors.toSet()));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("lob.transparency: " + e.getMessage(), e);
+        }
     }
 }

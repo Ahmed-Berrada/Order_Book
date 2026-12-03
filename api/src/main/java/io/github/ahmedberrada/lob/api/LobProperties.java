@@ -32,6 +32,8 @@ import org.springframework.validation.annotation.Validated;
  * @param marketData       the market data feed (ADR-0007)
  * @param binaryFeed       the binary market data feed (ADR-0008), off unless enabled
  * @param throttle         the message-rate and order-to-trade throttles (ADR-0021)
+ * @param transparency     post-trade transparency: the venue's MIC, its trading day, each instrument's ISIN, currency
+ *                         and large-in-scale thresholds (ADR-0029)
  */
 @Validated
 @ConfigurationProperties("lob")
@@ -48,7 +50,71 @@ public record LobProperties(
         @DefaultValue @Valid SecurityProperties security,
         @DefaultValue @Valid ThrottleProperties throttle,
         @DefaultValue @Valid JournalSealProperties journalSeal,
-        @DefaultValue @Valid ReplicationProperties replication) {
+        @DefaultValue @Valid ReplicationProperties replication,
+        @DefaultValue @Valid TransparencyProperties transparency) {
+
+    /**
+     * Post-trade transparency (TT-001 to TT-010, ADR-0029).
+     *
+     * @param mic           the venue's market identifier code (ISO 10383), published with every trade
+     * @param timeZone      the venue's local time, in which its trading days end (TT-005)
+     * @param tradingDayEnd when each trading day ends, Monday to Friday, local time
+     * @param instruments   each instrument's settings; an instrument left out has no ISIN, prices in EUR, and every
+     *                      trade published at once
+     */
+    public record TransparencyProperties(@DefaultValue("XLOB") @NotBlank String mic,
+            @DefaultValue("UTC") @NotNull java.time.ZoneId timeZone,
+            @DefaultValue("16:30") @NotNull java.time.LocalTime tradingDayEnd,
+            @DefaultValue List<@Valid InstrumentTransparencyProperties> instruments) {
+
+        /**
+         * The policy these properties describe.
+         *
+         * @throws IllegalArgumentException if an identifier is malformed, an instrument is not listed or is configured
+         *                                  twice, or its thresholds do not increase with their deferrals (TT-010)
+         */
+        public io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy policy(
+                java.util.Set<String> listed) {
+            List<io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency> settings =
+                    new java.util.ArrayList<>();
+            for (InstrumentTransparencyProperties instrument : instruments) {
+                if (!listed.contains(instrument.symbol())) {
+                    throw new IllegalArgumentException("lob.transparency names " + instrument.symbol()
+                            + ", which is not a listed instrument (TT-010)");
+                }
+                settings.add(instrument.settings());
+            }
+            return io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy.of(mic,
+                    new io.github.ahmedberrada.lob.marketdata.transparency.TradingCalendar(timeZone, tradingDayEnd),
+                    settings);
+        }
+    }
+
+    /**
+     * An instrument's post-trade transparency.
+     *
+     * @param isin         its ISIN; left out, the symbol identifies it in publications (TT-001)
+     * @param currency     the currency of its prices and thresholds (ISO 4217)
+     * @param largeInScale its thresholds, lowest first: from the instrument's band of average daily turnover in RTS 1
+     *                     Annex II Table 4, as the operator reads it; none, every trade published at once (TT-004)
+     */
+    public record InstrumentTransparencyProperties(@NotBlank String symbol, String isin,
+            @DefaultValue("EUR") @NotBlank String currency,
+            @DefaultValue List<@Valid LargeInScaleProperties> largeInScale) {
+
+        io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency settings() {
+            return new io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency(symbol, isin,
+                    currency, new io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale(largeInScale.stream()
+                            .map(t -> new io.github.ahmedberrada.lob.marketdata.transparency.LargeInScale.Tier(
+                                    t.minimumValue(), t.deferral()))
+                            .toList()));
+        }
+    }
+
+    /** A trade worth at least {@code minimumValue} may be published after {@code deferral} (TT-004, TT-005). */
+    public record LargeInScaleProperties(@NotNull @Positive BigDecimal minimumValue,
+            @NotNull io.github.ahmedberrada.lob.marketdata.transparency.Deferral deferral) {
+    }
 
     /**
      * The standby every command journal is replicated to before any acknowledgement (RS-014); without a host, none.

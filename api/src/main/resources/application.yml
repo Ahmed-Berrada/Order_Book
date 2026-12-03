@@ -69,6 +69,23 @@ lob:
       tick-size: "0.01"
       max-order-quantity: 1000000
       max-price: "100000.00"
+  # Post-trade transparency (docs/rulebook/post-trade-transparency.md, ADR-0029): every trade is published at once on
+  # GET /api/v1/instruments/{symbol}/trades and in the feeds, except a large-in-scale one, flagged LRGS and published
+  # on the endpoint only once its deferral ends. XLOB is a placeholder: a real venue publishes its own MIC.
+  transparency:
+    mic: XLOB
+    time-zone: UTC
+    trading-day-end: "16:30"
+    # instruments:
+    #   - symbol: AAPL
+    #     isin: US0378331005           # left out, publications name the symbol, which RTS 1 does not accept
+    #     currency: EUR                # of prices and thresholds; the venue converts nothing
+    #     # The thresholds of the instrument's band of average daily turnover (RTS 1 Annex II Table 4), as the
+    #     # operator reads them; the venue does not compute the turnover. Lowest first, each deferring longer.
+    #     large-in-scale:
+    #       - {minimum-value: "400000", deferral: MINUTES_60}
+    #       - {minimum-value: "800000", deferral: MINUTES_120}
+    #       - {minimum-value: "1500000", deferral: END_OF_DAY}
   # Members and their pre-trade limits per instrument (docs/rulebook/members-and-risk.md). A limit of 0 means
   # none. A FIX session in no member takes a member ID derived from its CompID.
   # members:
