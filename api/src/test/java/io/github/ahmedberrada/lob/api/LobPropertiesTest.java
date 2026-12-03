@@ -106,6 +106,29 @@ class LobPropertiesTest {
     }
 
     @Test
+    @io.github.ahmedberrada.lob.core.Rulebook("OE-011")
+    void aTradersThrottlesReplaceItsMembersValueByValue() {
+        runner.withPropertyValues(VALID).withPropertyValues("lob.throttle.messages-per-second=1000",
+                "lob.throttle.max-order-to-trade-ratio=100", "lob.throttle.order-to-trade-minimum=50",
+                "lob.members[0].id=1", "lob.members[0].name=Firm", "lob.members[0].throttle.messages-per-second=500",
+                "lob.members[0].traders[0].id=3", "lob.members[0].traders[0].name=Desk",
+                "lob.members[0].traders[0].throttle.max-order-to-trade-ratio=10",
+                "lob.members[0].traders[1].id=4", "lob.members[0].traders[1].name=Plain",
+                "lob.members[1].id=2", "lob.members[1].name=Venue", "lob.members[1].traders[0].id=1",
+                "lob.members[1].traders[0].name=Algo", "lob.members[1].traders[0].throttle.messages-per-second=0")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(LobProperties.class).traderThrottles()).isEqualTo(java.util.Map.of(
+                            1L, java.util.Map.of(3L, new io.github.ahmedberrada.lob.service.IngressLimits(500, 10, 50)),
+                            2L, java.util.Map.of(1L, new io.github.ahmedberrada.lob.service.IngressLimits(0, 100, 50))));
+                });
+        runner.withPropertyValues(VALID).withPropertyValues("lob.members[0].id=1", "lob.members[0].name=Firm",
+                "lob.members[0].traders[0].id=3", "lob.members[0].traders[0].name=Negative",
+                "lob.members[0].traders[0].throttle.messages-per-second=-1")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
     void readsTheSelfTradeMode() {
         runner.withPropertyValues(VALID).withPropertyValues("lob.fix.self-trade-mode=CANCEL_BOTH").run(context ->
                 assertThat(context.getBean(LobProperties.class).fix().selfTradeMode()).isEqualTo(SelfTradeMode.CANCEL_BOTH));

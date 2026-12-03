@@ -32,6 +32,6 @@ class VenueConfiguration {
                 TimeSource.system(), properties.queueCapacity(),
                 meters == null ? CommandObserver.NONE : new MicrometerCommandObserver(meters),
                 properties.throttle().limits(), properties.memberThrottles(), properties.restrictedInstruments(),
-                properties.creditLimits(), properties.traderCreditLimits());
+                properties.creditLimits(), properties.traderCreditLimits(), properties.traderThrottles());
     }
 }

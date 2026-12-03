@@ -283,4 +283,75 @@ class ThrottlesTest {
             service.submit("AAPL", order, 7, null).join();
         }
     }
+
+    @Test
+    @Rulebook("OE-011")
+    void aTraderWithThrottlesOfItsOwnIsThrottledByThemAndByItsMembers() {
+        Throttles throttles = new Throttles(new IngressLimits(3, 0, 0), java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Map.of(1L, new IngressLimits(1, 0, 0), 2L, new IngressLimits(5, 0, 0))),
+                micros::get);
+        Command order = new LimitOrder(Side.BUY, 100, 1);
+        assertThat(throttles.check("AAPL", order, 7, 1)).isNull();
+        assertThat(throttles.check("AAPL", order, 7, 1).reason()).as("its own rate").isEqualTo(Reason.THROTTLED);
+        assertThat(throttles.check("AAPL", order, 7, 2)).as("the member's token given back: 2 of 3 left").isNull();
+        assertThat(throttles.check("AAPL", order, 7, 3)).as("a trader without its own").isNull();
+        assertThat(throttles.check("AAPL", order, 7, 2).reason()).as("its member's rate, though under its own")
+                .isEqualTo(Reason.THROTTLED);
+        assertThat(throttles.check("AAPL", new CancelOrder(1), 7, 1)).as("a cancel is never refused").isNull();
+        micros.addAndGet(1_000_000);
+        assertThat(throttles.check("AAPL", order, 7, 1)).isNull();
+        assertThat(throttles.limitsOf(7, 1)).isEqualTo(new IngressLimits(1, 0, 0));
+        assertThat(throttles.limitsOf(7, 3)).isNull();
+        assertThat(throttles.limitsOf(8, 1)).isNull();
+    }
+
+    @Test
+    @Rulebook("OE-011")
+    void aTradersOrderToTradeRatioCountsItsOwnMessagesAndTradesPerInstrumentAndDay() throws IOException {
+        try (MatchingService service = MatchingService.start(directory, List.of(AAPL, MSFT),
+                new JournalOptions(FsyncPolicy.OS, 0), micros::get, 1_000, CommandObserver.NONE, IngressLimits.NONE,
+                java.util.Map.of(), java.util.Map.of(), java.util.Map.of(), java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Map.of(3L, new IngressLimits(0, 2, 1))))) {
+            service.submit("AAPL", new LimitOrder(Side.BUY, 100, 1), 7, 3, null).join();
+            service.submit("AAPL", new LimitOrder(Side.BUY, 101, 1), 7, 3, null).join();
+            assertThat(refusal(service.submit("AAPL", new LimitOrder(Side.BUY, 102, 1), 7, 3, null)).reason())
+                    .as("its own ratio: two messages a trade").isEqualTo(Reason.ORDER_TO_TRADE_LIMIT);
+            for (int i = 0; i < 3; i++) {
+                assertThat(service.submit("AAPL", new LimitOrder(Side.BUY, 90, 1), 7, 4, null).join().events())
+                        .as("another trader, and the member: no ratio").isNotEmpty();
+                assertThat(service.submit("AAPL", new LimitOrder(Side.BUY, 90, 1), 7, null).join().events())
+                        .isNotEmpty();
+            }
+            assertThat(service.submit("MSFT", new LimitOrder(Side.BUY, 90, 1), 7, 3, null).join().events())
+                    .as("another instrument").isNotEmpty();
+            service.submit("AAPL", new CancelOrder(1), 7, 3, null).join();               // never refused, counted
+            service.submit("AAPL", new LimitOrder(Side.SELL, 101, 1), 8, null).join();   // a trade for trader 3
+            service.submit("AAPL", new LimitOrder(Side.SELL, 90, 1), 7, 4, null).join(); // the same member's trader
+            assertThat(refusal(service.submit("AAPL", new LimitOrder(Side.BUY, 80, 1), 7, 3, null)).reason())
+                    .as("3 messages + 1 > 2 × 1 trade").isEqualTo(Reason.ORDER_TO_TRADE_LIMIT);
+            micros.set(MIDNIGHT);
+            assertThat(service.submit("AAPL", new LimitOrder(Side.BUY, 80, 1), 7, 3, null).join().events())
+                    .as("a new UTC day").isNotEmpty();
+        }
+    }
+
+    @Test
+    @Rulebook("OE-011")
+    void aCommandTheInstrumentRefusesGivesBackWhatItCountedForItsTraderToo() {
+        Throttles throttles = new Throttles(new IngressLimits(1, 0, 0), java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Map.of(1L, new IngressLimits(1, 1, 1))), micros::get);
+        Command order = new LimitOrder(Side.BUY, 100, 1);
+        assertThat(throttles.check("AAPL", order, 7, 1)).isNull();
+        throttles.release("AAPL", order, 7, 1);
+        assertThat(throttles.check("AAPL", order, 7, 1)).as("both tokens and the message given back").isNull();
+        micros.addAndGet(1_000_000);
+        assertThat(throttles.check("AAPL", order, 7, 1).reason()).as("its own ratio")
+                .isEqualTo(Reason.ORDER_TO_TRADE_LIMIT);
+        assertThat(throttles.check("AAPL", order, 7)).as("the member's token was given back").isNull();
+        throttles.release("AAPL", order, 7, 2);                  // a trader without its own: the member's only
+        throttles.release("AAPL", new CancelOrder(1), 7, 1);
+        assertThatIllegalArgumentException().isThrownBy(() -> new Throttles(IngressLimits.NONE, java.util.Map.of(),
+                java.util.Map.of(7L, java.util.Map.of(0L, IngressLimits.NONE)), micros::get))
+                .withMessageContaining("OE-011");
+    }
 }

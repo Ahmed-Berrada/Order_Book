@@ -38,7 +38,7 @@ Self-trade prevention (all of a member's sessions share its group, the member ID
 its kill switch (which still cancels and blocks every trader, and is checked first), its credit limit (RK-008), its
 throttles (OE-008 to OE-010) and its restricted instruments (RK-007). Traders share them. A trader's own limits are
 the five of RK-001 over its own orders and position, checked after the member's: they only narrow. Per-trader credit
-limits and throttles came later (§8).
+limits and throttles came later (§8, §9).
 
 ### 4. Journal format 10 adds, it does not change the layout
 
@@ -81,10 +81,19 @@ the trader of an order a replace changes, so a replace by trader `0` of a trader
 limit only; once reported, the order counts as its trader's. Rejected: a reservation per account with its own lock,
 which needs a lock order and lets a check on one account see the other half-done.
 
+### 9. A trader's own throttles, in addition to its member's (amended 2026-12-03)
+
+A configured trader may have throttles of its own (OE-011): its values over its member's effective ones, value by
+value as a member's over the venue's (OE-010), with its own bucket and counts, checked after its member's. A message
+counts for both, or, when either refuses it, for neither: the member's token taken before the trader's refuses is given
+back. Only traders with throttles of their own are counted on their own, so a venue without them pays for nothing
+more than a map lookup. Rejected: dividing the member's limits between its traders, which would leave a quiet trader's
+share unused and need a share configured for each.
+
 ## Consequences
 
 - ➕ Limits, positions and kill switches per trader replay exactly and are in every snapshot.
 - ➕ Old journals and snapshots read unchanged, as trader `0`; journals are not rewritten, seals and replication hold.
 - ➕ One mechanism for REST (users, tokens, `X-Trader-Id`) and FIX (a session per trader).
 - ➖ No downgrade once version 10 records are written.
-- ➖ No per-trader throttles, no per-session kill switch, no trader per order on a shared FIX session.
+- ➖ No per-session kill switch, no trader per order on a shared FIX session.
