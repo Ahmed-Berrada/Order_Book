@@ -187,26 +187,29 @@ open orders (RK-006), and `MassCancelled` names the trader. Processed for trader
 
 **RK-014: Trader credit limit.** A configured trader may have a credit limit of its own across the venue
 (`lob.members[i].traders[j].credit-limit`, in the venue's currency; `0` or left out, none), checked in addition to its
-member's (RK-008): first the member's, then the trader's, a new order, stop order or replace refused with
-`CREDIT_LIMIT` before it reaches the instrument if it would take either over. What the trader has at stake is reckoned
-as RK-008 reckons the member's, over its own open orders and parked stops and its own net position (RK-011) at each
-instrument's last trade price, and what an order could add at the same prices. An order sets aside what it could add
-against both limits or neither, and gives both back once its instrument has reported. A trader's limit only narrows its
-member's, which still counts every trader's orders, and a member without a limit of its own may have limited traders.
-Trader `0`, the member itself, has only the member's limit. A replace by trader `0` of a limited trader's order
-(MB-007) is checked against both: the member's limit before the instrument, the trader's on the instrument, which alone
-knows the order's trader, before the replace is journaled; refused with `CREDIT_LIMIT` if it would take the trader over,
-it is not journaled and counts as no message (OE-008, OE-009). Everything else in RK-008 holds for the trader's limit too: an entry
-limit at the prices of the moment, cancels never refused, nothing cancelled when prices move.
+member's (RK-008): first the member's, then the trader's, a new order, stop order or replace refused with `CREDIT_LIMIT`
+before it reaches the instrument if it would take either over. What the trader has at stake is reckoned as RK-008
+reckons the member's, over its own open orders and parked stops and its own net position (RK-011) at each instrument's
+last trade price, and what an order could add at the same prices. An order sets aside what it could add against both
+limits or neither, and gives both back once its instrument has reported. A trader's limit only narrows its member's,
+which still counts every trader's orders, and a member without a limit of its own may have limited traders. Trader `0`,
+the member itself, has only the member's limit. A replace by trader `0` of a limited trader's order (MB-007) is checked
+against both: the member's limit before the instrument, the trader's on the instrument, which alone knows the order's
+trader, before the replace is journaled; refused with `CREDIT_LIMIT` if it would take the trader over, it is not
+journaled and counts as no message (OE-008, OE-009). Everything else in RK-008 holds for the trader's limit too: an
+entry limit at the prices of the moment, cancels never refused, nothing cancelled when prices move.
 
 ## Sessions
 
 **RK-015: Session kill switch.** The operator may suspend a member's FIX session (`PUT
-/api/v1/fix/sessions/{compId}/suspension`): the session is logged out at once with `Text=SESSION_SUSPENDED`, its Logon
-is rejected, and any new order or replace it still sends before it is logged out is refused with `SESSION_SUSPENDED`
-before it reaches an instrument; its cancels and mass cancels are still processed. The venue's journal records who
-entered an order, member and trader, not through which session, and each trader has exactly one session (ADR-0027
-§6), so what is cancelled is what that session's principal, member and trader, owns:
+/api/v1/fix/sessions/{compId}/suspension`): the session is logged out at once with `Text=SESSION_SUSPENDED`, or as soon
+as a Logon in progress completes, its Logon is rejected, and any new order or replace received once the suspension has
+taken effect, before the session is logged out, is refused with `SESSION_SUSPENDED` before it reaches an instrument; its
+cancels and mass cancels are still processed. An order or replace the gateway was already submitting when the suspension
+took effect is not held back: a trader's session's reaches its instrument before the trader's suspension, which cancels
+it, or after, which refuses it; the member's own session's may still be accepted after the request returns. The venue's
+journal records who entered an order, member and trader, not through which session, and each trader has exactly one
+session (ADR-0027 §6), so what is cancelled is what that session's principal, member and trader, owns:
 - the session of a trader other than `0` also suspends that trader in every instrument (RK-012): all its open orders,
   entered over FIX or REST, are cancelled with `KILL_SWITCH`, and its new orders over REST are refused with
   `TRADER_SUSPENDED` too;
