@@ -270,14 +270,14 @@ microsecond (`asOf`), never one before its publication time (TT-006).
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `since` | ISO-8601 instant: only trades made public after it | every trade |
+| `since` | ISO-8601 instant: only trades made public after it; `400` if it cannot be held in microseconds since the epoch (beyond the year 294,000 either way) | every trade |
 | `limit` | 1 to 1000 trades; a response may hold more, to end with every trade of its last publication time | `1000` |
 
 ```json
 {
   "symbol": "AAPL",
-  "asOf": "2026-12-02T11:00:00.000001Z",
-  "next": "2026-12-02T11:00:00.000001Z",
+  "asOf": "2026-12-02T11:00:02.499999Z",
+  "next": "2026-12-02T11:00:02.499999Z",
   "complete": true,
   "trades": [{
     "transactionId": "AAPL0000000000000000006",
