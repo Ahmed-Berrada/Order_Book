@@ -1,6 +1,8 @@
 package io.github.ahmedberrada.lob.marketdata;
 
+import io.github.ahmedberrada.lob.core.TradeExecuted;
 import io.github.ahmedberrada.lob.journal.EventBatch;
+import io.github.ahmedberrada.lob.marketdata.transparency.TransparencyPolicy;
 import io.github.ahmedberrada.lob.service.EventListener;
 import io.github.ahmedberrada.lob.service.InstrumentConfig;
 import io.github.ahmedberrada.lob.service.InstrumentState;
@@ -11,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * Publishes every instrument's level-2 book (ADR-0007): listens to the service's events, keeps one
@@ -29,19 +32,27 @@ public final class MarketDataPublisher implements EventListener {
 
     private static final class Channel {
         private final String symbol;
+        private final Predicate<TradeExecuted> deferred;
         private BookImage image;
         private final List<EventBatch> pending = new ArrayList<>();
         private final List<Subscriber> subscribers = new ArrayList<>();
 
-        Channel(String symbol) {
+        Channel(String symbol, Predicate<TradeExecuted> deferred) {
             this.symbol = symbol;
+            this.deferred = deferred;
         }
     }
 
     private final Map<String, Channel> channels = new HashMap<>();
 
     MarketDataPublisher(List<InstrumentConfig> instruments) {
-        instruments.forEach(i -> channels.put(i.symbol(), new Channel(i.symbol())));
+        this(instruments, null);
+    }
+
+    /** With a policy, the trades it defers are left out of the updates (TT-006); without one, none is. */
+    MarketDataPublisher(List<InstrumentConfig> instruments, TransparencyPolicy policy) {
+        instruments.forEach(i -> channels.put(i.symbol(), new Channel(i.symbol(), policy == null ? trade -> false
+                : trade -> policy.deferred(i.symbol(), i.tickSize(), trade))));
     }
 
     /**
@@ -50,8 +61,18 @@ public final class MarketDataPublisher implements EventListener {
      * lost or applied twice (ADR-0007 §1). Returns once every book image is ready.
      */
     public static MarketDataPublisher start(MatchingService service) {
+        return start(service, null);
+    }
+
+    /**
+     * Like {@link #start(MatchingService)}, leaving the large-in-scale trades of {@code policy} out of the updates:
+     * they are published when their deferral ends, on the post-trade publications (TT-006, ADR-0029 §2).
+     *
+     * @param policy the venue's post-trade transparency; {@code null} to publish every trade in its update
+     */
+    public static MarketDataPublisher start(MatchingService service, TransparencyPolicy policy) {
         Objects.requireNonNull(service, "service");
-        MarketDataPublisher publisher = new MarketDataPublisher(service.instruments());
+        MarketDataPublisher publisher = new MarketDataPublisher(service.instruments(), policy);
         service.addListener(publisher);
         for (InstrumentConfig instrument : service.instruments()) {
             publisher.initialize(instrument.symbol(), service.state(instrument.symbol()).join());
@@ -67,7 +88,7 @@ public final class MarketDataPublisher implements EventListener {
     void initialize(String symbol, InstrumentState state) {
         Channel channel = channels.get(symbol);
         synchronized (channel) {
-            channel.image = new BookImage(symbol, state);
+            channel.image = new BookImage(symbol, state, channel.deferred);
             channel.pending.forEach(channel.image::apply);           // nobody is subscribed yet
             channel.pending.clear();
         }
