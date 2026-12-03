@@ -38,7 +38,7 @@ Self-trade prevention (all of a member's sessions share its group, the member ID
 its kill switch (which still cancels and blocks every trader, and is checked first), its credit limit (RK-008), its
 throttles (OE-008 to OE-010) and its restricted instruments (RK-007). Traders share them. A trader's own limits are
 the five of RK-001 over its own orders and position, checked after the member's: they only narrow. Per-trader credit
-limits and throttles are left for later; they would need their own reservations and counters at ingress.
+limits and throttles came later (§8, §9).
 
 ### 4. Journal format 10 adds, it does not change the layout
 
@@ -58,8 +58,8 @@ with the RTS 22 fields 57 to 60 (phase 5h), never in the engine or its journal.
 ### 6. One FIX session per trader, for now
 
 A session acts for one trader, configured under its member; the member's own sessions act for trader `0`. A trader
-on a shared session (FIX party tags per order) and a kill switch per session are left for later: with one session
-per trader, the trader's kill switch is the session's. Two sessions for one trader stop the venue from starting.
+on a shared session (FIX party tags per order) is left for later. With one session per trader, the trader's kill
+switch is the session's (§10). Two sessions for one trader stop the venue from starting.
 
 ### 7. A replace is checked against the trader of the order
 
@@ -71,10 +71,55 @@ past them. A suspended trader's orders cannot be replaced, only cancelled. The o
 from every check (RK-002). Rejected: checking such a replace as trader `0`, against the member's limits only, which
 let trader `0` take a trader's order past that trader's limits or keep a suspended trader's order working.
 
+### 8. A trader's own credit limit, on its member's lock (amended 2026-12-03)
+
+A configured trader may have a credit limit of its own (RK-014), checked after its member's at ingress, as RK-008. The
+member's account and its traders' accounts share one lock, the member's: an order reserves on both or neither without
+an order of locks to keep, and members, the unit of contention, never wait on each other. Each instrument reports
+per account, member or trader, only what changed, from a fixed list of the limited accounts. The instrument alone knows
+the trader of an order a replace changes, so a replace by trader `0` of a trader's order reserves against the member's
+limit at ingress and, on the instrument's thread before it is journaled, against the order's trader's, looked up in the
+book (a parked stop cannot be replaced); refused there, it is not journaled. Only a member with limited traders pays for
+the lookup, and only for trader `0`'s replaces. Rejected: a reservation per account with its own lock, which needs a
+lock order and lets a check on one account see the other half-done; and reserving such a replace against the member's
+limit only, which let trader `0` take a trader far past its own limit and keep it there.
+
+### 9. A trader's own throttles, in addition to its member's (amended 2026-12-03)
+
+A configured trader may have throttles of its own (OE-011): its values over its member's effective ones, value by
+value as a member's over the venue's (OE-010), with its own bucket and counts, checked after its member's. A message
+counts for both, or, when either refuses it, for neither: the member's token taken before the trader's refuses is given
+back. Only traders with throttles of their own are counted on their own, so a venue without them pays for nothing
+more than a map lookup. Rejected: dividing the member's limits between its traders, which would leave a quiet trader's
+share unused and need a share configured for each.
+
+### 10. A session's kill switch is its trader's, and a block of the session (amended 2026-12-03)
+
+RTS 6 art. 12 asks that a venue can cancel the orders of a session. The journal records who entered an order, the
+member and the trader, not the session: a session in the journal would change every command record and the
+replication stream for what §6 already gives, since each trader has exactly one session. So the kill switch of a
+session (RK-015) blocks the session in the gateway, logging it out at once and rejecting its Logon and any order it
+still sends, and, for a trader's session, is the trader's kill switch (RK-012) in every instrument, journaled. It
+covers more than the session: the trader's REST orders are cancelled and refused too, since they are the same
+principal's. The member's own session cancels nothing: trader `0`'s orders cannot be told from the member's REST
+orders, and cancelling all the member's would reach its traders. The operator has the member's mass cancel and kill
+switch for that. The session is blocked first: an order or replace it sends once the block is in place is refused, and
+a session still logging on is logged out as soon as it is on. One the gateway was already submitting when the block
+took effect is not held back: a trader's is journaled before the trader's suspension, which cancels it, or after, which
+refuses it, so none of it outlives the switch; the member's own session's may still be accepted after the request
+returns, and the operator cancels it as any of the member's orders.
+
+Rejected: cancelling the orders the gateway remembers a session entered. Its memory of them is lost at a restart and
+misses orders still in flight, so the switch would be best effort where a kill switch must be complete. The block of the
+session itself is in memory too and a restart lifts it; the trader's suspension stays. Rejected too: a lock per session
+that the switch takes to wait for the submissions in flight, a cost on every order for a window that the member's own
+session's switch, which cancels nothing, leaves open anyway.
+
 ## Consequences
 
 - ➕ Limits, positions and kill switches per trader replay exactly and are in every snapshot.
 - ➕ Old journals and snapshots read unchanged, as trader `0`; journals are not rewritten, seals and replication hold.
 - ➕ One mechanism for REST (users, tokens, `X-Trader-Id`) and FIX (a session per trader).
 - ➖ No downgrade once version 10 records are written.
-- ➖ No per-trader credit or throttles, no per-session kill switch, no trader per order on a shared FIX session.
+- ➖ A member's own session's kill switch cancels none of its orders, and a restart lifts a session's block.
+- ➖ No trader per order on a shared FIX session.

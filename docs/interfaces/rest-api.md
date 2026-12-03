@@ -212,7 +212,8 @@ not have, is a `401`. From an `ADMIN`, a trader its member does not have, or a t
 (AC-016). A trader cancels and replaces only its own orders (MB-007), and its mass cancel cancels only its own
 (RK-013). Its orders are checked against its member's limits, then its own (RK-010): the reasons are the same, plus
 `TRADER_SUSPENDED`. A replace by the member itself of a trader's order is checked against that trader's limits and
-suspension too (RK-010). Restricted instruments, the credit limit and the throttles stay the member's.
+suspension too (RK-010). Restricted instruments stay the member's; the credit limit and the throttles are the member's,
+and a trader may also have its own (RK-014, OE-011).
 
 | Endpoint | Does |
 |---|---|
@@ -223,6 +224,18 @@ suspension too (RK-010). Restricted instruments, the credit limit and the thrott
 
 All four need `ADMIN`, and a trader not configured under the member is a `404`. Traders' limits can also be
 configured (`lob.members[i].traders[j].limits`); they are applied when the venue starts, like members'.
+
+### FIX sessions
+
+With the FIX gateway enabled, the operator's kill switch for one member session (RK-015):
+
+| Endpoint | Does |
+|---|---|
+| `PUT /api/v1/fix/sessions/{compId}/suspension` | Logs the session out at once and rejects its Logon until resumed; orders and replaces it sends from then on are refused with `SESSION_SUSPENDED`. A trader's session also suspends its trader in every instrument (RK-012), cancelling all its open orders, FIX and REST alike, including one the session was already submitting. Returns `{"compId":"ALPHA_T7","memberId":1,"traderId":7,"suspended":true,"cancelledOrders":2}`; for the member's own session (`traderId` `0`) nothing is cancelled and `cancelledOrders` is `0`, and an order it was already submitting may still be accepted after the response. Repeatable until it succeeds everywhere |
+| `DELETE /api/v1/fix/sessions/{compId}/suspension` | Resumes a trader's session's trader in every instrument, then lets the session log on again |
+
+Both need `ADMIN`. A drop copy session, or a CompID that is not a member session, is a `404`, as is the path when
+the gateway is off. The session's block is held in memory and lifted by a restart; a trader's suspension stays.
 
 ### Self-trade prevention
 
@@ -260,8 +273,8 @@ peak only (IC-002).
 | `422` | Rejected by the engine (CT-007, CT-009, OT-001, OT-004); the body carries the `orderId` it consumed | `INVALID_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `NO_LIQUIDITY`, `INVALID_TIME_IN_FORCE`, `POST_ONLY_WOULD_TRADE`, `INVALID_DISPLAY_QUANTITY`, `STOP_PRICE_ALREADY_REACHED`, `NOT_ALLOWED_IN_PHASE`, `INVALID_TICK_SIZE`, `MEMBER_SUSPENDED`, `TRADER_SUSPENDED`, `RISK_ORDER_QUANTITY`, `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`, `RISK_POSITION` |
 | `422` | Replace refused by the engine (OT-005); the order is unchanged | the same reasons |
 | `403` | The member is restricted from this instrument (RK-007): new orders and replaces are refused, cancels are accepted | `RESTRICTED` |
-| `403` | The order would take the member over its credit limit across the venue (RK-008); cancels are accepted | `CREDIT_LIMIT` |
-| `429` | The member is over its message rate (OE-008) or its order-to-trade ratio for the day (OE-009), with `Retry-After` in seconds: until the next message is accepted, or at most until the end of the UTC day (new trades can lift the ratio refusal sooner). Cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT` |
+| `403` | The order would take the member, or its trader, over its credit limit across the venue (RK-008, RK-014); cancels are accepted | `CREDIT_LIMIT` |
+| `429` | The member, or its trader, is over its message rate (OE-008, OE-011) or its order-to-trade ratio for the day (OE-009, OE-011), with `Retry-After` in seconds: until the next message is accepted, or at most until the end of the UTC day (new trades can lift the ratio refusal sooner). Cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT` |
 | `503` | Queue full (OE-005), with `Retry-After: 1` | `OVERLOADED` |
 | `503` | Instrument halted (OE-006) or venue shutting down (OE-007) | `HALTED`, `STOPPED` |
 | `500` | The command's journal write failed: **its outcome is unknown** (ADR-0003 §8) | `OUTCOME_UNKNOWN` |

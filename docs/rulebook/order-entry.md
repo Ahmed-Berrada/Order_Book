@@ -38,7 +38,7 @@ with `STOPPED`.
 
 ## Throttles
 
-These two rules protect the venue and its other members from one member's flow of messages (MiFID II
+These rules protect the venue and its other members from one member's flow of messages (MiFID II
 art. 48(1) and (6), RTS 7 art. 18, RTS 9). They apply to members other than `0`, whatever the protocol, and
 are checked when a command is submitted, before it is queued, so a refused command is not journaled and
 does not consume an order ID. A cancel, of one order or of all (RK-006), is never refused by them: a member must
@@ -64,3 +64,12 @@ configured member may have its own (`lob.members[i].throttle`): each value given
 member, `0` meaning no limit, and a value left out is the venue's. A market maker can so be allowed a higher
 message rate than other members, or no order-to-trade limit, without raising the limits for everyone. Trades
 are counted whenever any member has an order-to-trade limit.
+
+**OE-011: A trader's own throttles.** A configured trader may have throttles of its own
+(`lob.members[i].traders[j].throttle`), applied in addition to its member's: each value given replaces its member's
+effective one (OE-010) for the trader, `0` meaning no limit of its own, and a value left out is its member's. A trader
+with throttles of its own has its own token bucket (OE-008) and its own counts of messages and trades per instrument and
+UTC day (OE-009), and each of its messages counts for its member too: a new order or replace is refused if it is over
+its member's limits, checked first, or its own, and is then counted by neither. A trader without throttles of its own,
+and trader `0`, the member itself, have its member's only. Cancels are never refused, and are counted for both. A desk
+can so be held to a lower message rate or order-to-trade ratio than the rest of its firm.

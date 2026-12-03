@@ -181,6 +181,9 @@ class SecurityApiTest {
                 .hasStatus(HttpStatus.FORBIDDEN);
         assertThat(mvc.put().uri("/api/v1/members/1/suspension").header(HttpHeaders.AUTHORIZATION, basic("alice")))
                 .hasStatus(HttpStatus.FORBIDDEN);
+        assertThat(mvc.put().uri("/api/v1/fix/sessions/MEMBER1/suspension")
+                .header(HttpHeaders.AUTHORIZATION, basic("alice"))).as("a FIX session's kill switch (RK-015)")
+                .hasStatus(HttpStatus.FORBIDDEN);
         // ADMIN: everything
         assertThat(mvc.get().uri("/api/v1/members/1").header(HttpHeaders.AUTHORIZATION, basic("admin")))
                 .hasStatusOk();

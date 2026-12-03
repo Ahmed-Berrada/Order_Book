@@ -14,6 +14,7 @@ specified in the [rulebook](../rulebook/); this document only covers the protoco
 | Sequence numbers | Persisted by the venue across restarts and reconnections |
 | Resend | Standard `ResendRequest` / `SequenceReset`. Messages sent while a member is disconnected (for example fills of its resting orders) are delivered by resend after it logs on again |
 | Authentication | The Logon must carry a `Password` (tag 554) matching the hash configured for the session's CompID (`lob.fix.passwords`, AC-007); otherwise the Logon is rejected and the connection closed. After 5 failed Logons in a row for a CompID from one address, its Logons from that address are rejected for a minute whatever the password (AC-009); both numbers are the venue's defaults. The acceptor listens on `127.0.0.1` unless `lob.fix.bind-address` opens it, and then only over TLS 1.2 or 1.3 (`lob.fix.tls.*`, AC-010); with `lob.fix.tls.need-client-auth`, the connection must also present a certificate from a CA in the venue's trust store (mutual TLS, AC-011), whose one common name (`CN`) is the session's CompID (AC-013, unless `lob.fix.tls.bind-certificate-to-comp-id=false`) |
+| Session kill switch | The operator may suspend a session (RK-015): it is sent a `Logout` with `Text=SESSION_SUSPENDED` and disconnected, and its Logons are rejected until it is resumed. A trader's session also suspends its trader, whose open orders are cancelled (`Text=KILL_SWITCH`, delivered by resend at the next logon); the member's own session cancels nothing |
 | Validation | Messages are checked against the FIX 4.4 data dictionary; a malformed message gets a session `Reject` (`35=3`). A field the venue requires but FIX 4.4 makes optional, such as `OrderQty`, gets a `BusinessMessageReject` with reason `5`, naming the field in `Text` |
 
 Unsupported application messages get a `BusinessMessageReject` (`35=j`).
@@ -168,7 +169,7 @@ the stop's owner, as its own, even though another member's order caused the trig
 | Unsupported field value (Side other than buy/sell, TimeInForce, ExecInst, OrdType), price or ExecInst on a market order, price missing on a limit order | `11` Unsupported order characteristic | `UNSUPPORTED_SIDE`, `UNSUPPORTED_TIME_IN_FORCE`, `UNSUPPORTED_EXEC_INST`, `UNSUPPORTED_ORD_TYPE`, `PRICE_NOT_ALLOWED_FOR_MARKET`, `POST_ONLY_NOT_ALLOWED_FOR_MARKET`, `MAX_FLOOR_NOT_ALLOWED_FOR_MARKET`, `PRICE_REQUIRED_FOR_LIMIT`, `STOP_PRICE_REQUIRED`, `STOP_PRICE_NOT_ALLOWED`, `STOP_ORDER_ATTRIBUTES` (TimeInForce, ExecInst or MaxFloor on a stop order) |
 | Time in force not allowed for the order (GTC market order, post-only IOC or FOK) | `11` Unsupported order characteristic | `INVALID_TIME_IN_FORCE` |
 | Zero, negative or fractional quantity or MaxFloor; MaxFloor above the quantity or on an IOC or FOK order | `13` Incorrect quantity | `INVALID_QUANTITY`, `FRACTIONAL_QUANTITY`, `INVALID_DISPLAY_QUANTITY` |
-| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's message rate (OE-008) or order-to-trade ratio (OE-009), an instrument the member is restricted from (RK-007), the member's credit limit (RK-008), a suspended trader (RK-012) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `TRADER_SUSPENDED` |
+| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's or the trader's message rate (OE-008, OE-011) or order-to-trade ratio (OE-009, OE-011), an instrument the member is restricted from (RK-007), the member's or the trader's credit limit (RK-008, RK-014), a suspended trader (RK-012), a suspended session not yet logged out (RK-015) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `TRADER_SUSPENDED`, `SESSION_SUSPENDED` |
 
 Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals before the engine carry
 `OrderID=NONE` and were not journaled.
@@ -185,7 +186,7 @@ Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals be
 | `3` Pending status | The order's acknowledgement has not been sent yet | `PENDING` |
 | `6` Duplicate ClOrdID | The cancel request reuses a ClOrdID | `DUPLICATE_CLORDID` |
 | `99` Other | Refused by the venue (overload, halt, shutdown) | `OVERLOADED`, `HALTED`, `STOPPED` |
-| `99` Other | Replace only: the member's message rate or order-to-trade ratio (OE-008, OE-009), an instrument it is restricted from (RK-007), or its credit limit (RK-008); cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT` |
+| `99` Other | Replace only: the member's or the trader's message rate or order-to-trade ratio (OE-008, OE-009, OE-011), an instrument it is restricted from (RK-007), or its or its trader's credit limit (RK-008, RK-014), or a suspended session (RK-015); cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `SESSION_SUSPENDED` |
 | `99` Other | Replace only: invalid new values, or refused by the engine (OT-005); the order is unchanged | `QUANTITY_NOT_ABOVE_FILLED`, `FRACTIONAL_QUANTITY`, `OFF_TICK_PRICE`, `ONLY_LIMIT_PRICE_AND_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `POST_ONLY_WOULD_TRADE` |
 
 A ClOrdID used by a refused cancel or replace request stays used. A cancel or replace whose journal
@@ -231,8 +232,9 @@ answered with a `BusinessMessageReject`, reason `6` (Not authorized) (DC-002).
   Auction fills are reported as ordinary `ExecType=Trade` reports at the auction price.
 - The operator's kill switch (REST) cancels all of a member's orders and suspends it, or a trader's orders and
   suspends that trader; each order is reported as `ExecType=4` with `Text=KILL_SWITCH`. A member's own mass cancel
-  is `35=q` (above). There is no kill switch per session yet: with one session per trader, a trader's is the
-  session's.
+  is `35=q` (above). The kill switch of a session (RK-015) logs it out and blocks it; a trader's session's also
+  suspends its trader, but the member's own session's cancels nothing, since the venue cannot tell its orders from
+  the member's REST orders. The block is held in memory: a venue restart lifts it.
 - One session per trader, and per member for the member itself: two CompIDs for the same trader stop the venue
   from starting.
 
@@ -250,5 +252,6 @@ A session listed under a **trader** of its member (`lob.members[i].traders[j].fi
 itself, trader `0`. A trader's orders are checked against the member's limits first, then against the trader's own
 (RK-010), with the same `OrdRejReason` and `Text`; a suspended trader's orders are rejected with `OrdRejReason=99`
 and `Text=TRADER_SUSPENDED`. A trader's session cancels and replaces only its own orders, and an order of another
-session is unknown to it anyway (ClOrdIDs are per session). Restricted instruments, the credit limit and the
-throttles stay the member's, shared by its traders.
+session is unknown to it anyway (ClOrdIDs are per session). Restricted instruments stay the member's; the credit
+limit and the throttles are the member's, shared by its traders, and a trader may also have its own (RK-014,
+OE-011).
