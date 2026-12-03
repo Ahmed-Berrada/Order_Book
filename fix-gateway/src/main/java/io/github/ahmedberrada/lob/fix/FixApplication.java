@@ -899,6 +899,12 @@ final class FixApplication implements Application, EventListener {
 
     @Override
     public void onLogon(SessionID session) {
+        if (suspended.contains(session)) {
+            // Its Logon passed the check just before the session was suspended (RK-015): out at once, told nothing.
+            LOG.warn("FIX session {} logged on while suspended: logging it out", session);
+            logout(session);
+            return;
+        }
         LOG.info("FIX session logged on: {}", session);
         loggedOn.add(session);
         for (InstrumentConfig instrument : service.instruments()) {      // FS-002
@@ -946,16 +952,23 @@ final class FixApplication implements Application, EventListener {
 
     /**
      * Suspends a session (RK-015): from now on its new orders and replaces are refused and its Logon is rejected, and
-     * it is logged out at once if it is logged on. Its cancels are still processed until it is logged out.
+     * it is logged out at once, or as soon as a Logon already accepted completes. Its cancels are still processed until
+     * it is logged out. An order or replace already past the check when it is suspended may still be submitted.
      */
     void suspend(SessionID id) {
         suspended.add(id);
+        LOG.warn("FIX session {} suspended: logging it out", id);
+        logout(id);
+    }
+
+    /**
+     * Logs a session out with {@code SESSION_SUSPENDED} and disables it, whether it is logged on yet or not: a session
+     * still logging on is then logged out as soon as it is, by QuickFIX/J or by {@link #onLogon}.
+     */
+    private static void logout(SessionID id) {
         Session session = Session.lookupSession(id);
-        if (session != null && session.isLoggedOn()) {
-            LOG.warn("FIX session {} suspended: logging it out", id);
+        if (session != null) {
             session.logout(SESSION_SUSPENDED);
-        } else {
-            LOG.warn("FIX session {} suspended", id);
         }
     }
 
