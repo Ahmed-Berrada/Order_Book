@@ -41,7 +41,7 @@
         <jacoco.version>0.8.16</jacoco.version>
         <pitest.version>1.30.2</pitest.version>
         <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
-        <springdoc.version>3.1.1</springdoc.version>
+        <springdoc.version>3.2.1</springdoc.version>
         <quickfixj.version>3.0.2</quickfixj.version>
     </properties>
 
