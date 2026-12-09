@@ -19,9 +19,11 @@ import java.util.regex.Pattern;
  * @param tickRegime       bands of coarser steps at higher prices, lowest first; empty for the tick size
  *                         everywhere (TK-001)
  * @param volatilityBandBps largest move from the reference price, in basis points; 0 for none (VI-002)
+ * @param largeInScaleOrder the smallest value, price times quantity, of an order that may rest hidden under the
+ *                         large-in-scale waiver (PW-002); {@code null} if the instrument offers no such waiver
  */
 public record InstrumentConfig(String symbol, BigDecimal tickSize, long maxOrderQuantity, BigDecimal maxPrice,
-        List<PriceBand> tickRegime, long volatilityBandBps) {
+        List<PriceBand> tickRegime, long volatilityBandBps, BigDecimal largeInScaleOrder) {
 
     /**
      * One band of the tick-size regime (TK-001): prices from {@code fromPrice} up to the next band's start
@@ -32,6 +34,12 @@ public record InstrumentConfig(String symbol, BigDecimal tickSize, long maxOrder
             Objects.requireNonNull(fromPrice, "fromPrice");
             Objects.requireNonNull(step, "step");
         }
+    }
+
+    /** An instrument without the large-in-scale order waiver. */
+    public InstrumentConfig(String symbol, BigDecimal tickSize, long maxOrderQuantity, BigDecimal maxPrice,
+            List<PriceBand> tickRegime, long volatilityBandBps) {
+        this(symbol, tickSize, maxOrderQuantity, maxPrice, tickRegime, volatilityBandBps, null);
     }
 
     /** An instrument with one tick size everywhere and no volatility band. */
@@ -60,6 +68,25 @@ public record InstrumentConfig(String symbol, BigDecimal tickSize, long maxOrder
         if (maxPrice.signum() <= 0 || maxPrice.remainder(tickSize).signum() != 0) {
             throw new IllegalArgumentException("maxPrice must be a positive multiple of the tick size: " + maxPrice);
         }
+        if (largeInScaleOrder != null && largeInScaleOrder.signum() <= 0) {
+            throw new IllegalArgumentException("the large-in-scale order threshold of " + symbol
+                    + " must be positive: " + largeInScaleOrder.toPlainString());
+        }
+    }
+
+    /** This instrument with the large-in-scale order waiver from {@code threshold} on, or without it if null. */
+    public InstrumentConfig withLargeInScaleOrder(BigDecimal threshold) {
+        return new InstrumentConfig(symbol, tickSize, maxOrderQuantity, maxPrice, tickRegime, volatilityBandBps,
+                threshold);
+    }
+
+    /**
+     * Whether an order at this price and quantity may rest hidden (PW-002, PW-003): its value, exactly, at or above
+     * the threshold; never in an instrument without one.
+     */
+    public boolean isLargeInScale(long priceTicks, long quantity) {
+        return largeInScaleOrder != null && toPrice(priceTicks).multiply(BigDecimal.valueOf(quantity))
+                .compareTo(largeInScaleOrder) >= 0;
     }
 
     /** The instrument as the core sees it: limits in lots and ticks. */

@@ -75,6 +75,8 @@ final class SymbolWorker implements AutoCloseable {
     private volatile boolean stateUnknown;
     private final CommandObserver observer;
     private final CreditLimits credit;
+    /** The instrument's large-in-scale order threshold, which a replace of a hidden order must meet (PW-003). */
+    private final InstrumentConfig config;
     private final int capacity;
     /**
      * The groups the instrument's thread has finished, in order, waiting to be reported: the listeners run and the
@@ -107,6 +109,13 @@ final class SymbolWorker implements AutoCloseable {
     /** @param credit told after each command what the limited members have at stake here (RK-008), or null */
     SymbolWorker(JournaledEngine engine, int queueCapacity, List<EventListener> listeners,
             CommandObserver observer, CreditLimits credit) {
+        this(engine, queueCapacity, listeners, observer, credit, null);
+    }
+
+    /** @param config the instrument, whose large-in-scale order threshold replaces of hidden orders meet, or null */
+    SymbolWorker(JournaledEngine engine, int queueCapacity, List<EventListener> listeners,
+            CommandObserver observer, CreditLimits credit, InstrumentConfig config) {
+        this.config = config;
         this.credit = credit;
         this.observer = observer;
         this.capacity = queueCapacity;
@@ -164,6 +173,9 @@ final class SymbolWorker implements AutoCloseable {
                 throw new RequestRefusedException(Reason.HALTED, symbol);
             }
             // Refused here, before it is journaled, like a halt: nothing of it reaches the journal or the group.
+            if (command instanceof ReplaceOrder replace && !stillLargeInScale(replace, memberId, traderId)) {
+                throw new RequestRefusedException(Reason.NOT_LARGE_IN_SCALE, symbol);
+            }
             CreditLimits.Reservation forTrader = ofATrader == null ? CreditLimits.Reservation.NONE
                     : reserveForItsTrader(ofATrader, memberId);
             try {
@@ -201,6 +213,20 @@ final class SymbolWorker implements AutoCloseable {
         long trader = engine.book().traderOf(memberId, replace.orderId());
         return trader <= 0 ? CreditLimits.Reservation.NONE
                 : credit.reserveForTrader(symbol, replace, memberId, trader);
+    }
+
+    /**
+     * Whether a replace leaves a hidden order large in scale (PW-003), never so in an instrument that no longer has a
+     * threshold: true for any other order, and for an order the sender may not replace, which the engine rejects as
+     * unknown (MB-003, MB-007), so that a refusal never tells a member that someone else's order is hidden.
+     */
+    private boolean stillLargeInScale(ReplaceOrder replace, long memberId, long traderId) {
+        if (config == null || !engine.book().isHidden(replace.orderId())) {
+            return true;
+        }
+        long owner = memberId == 0 ? 0 : engine.book().traderOf(memberId, replace.orderId());
+        boolean owned = memberId == 0 || (owner >= 0 && (traderId == 0 || owner == traderId));
+        return !owned || config.isLargeInScale(replace.priceTicks(), replace.quantity());
     }
 
     /** Stops the instrument (OE-006) and says why in the log, once: the runbook starts from that line. */
