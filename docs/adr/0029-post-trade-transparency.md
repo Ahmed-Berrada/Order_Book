@@ -90,7 +90,7 @@ Every other channel was audited:
 |---|---|---|
 | WebSocket and binary level-2 feeds (MD-002, BF-001) | yes, every trade in its update | a deferred trade is left out of its update, then and later |
 | `GET .../book`, `GET /instruments` | no: levels only, no last price | none needed |
-| `GET .../orders/{id}` | the order's remaining quantity, to `READ` callers | none: it is order status, not a trade report |
+| `GET .../orders/{id}` | the order's remaining quantity, to its member and `ADMIN` only (AC-017, added with ADR-0030) | none: it is order status, not a trade report |
 | Order responses, FIX execution reports, drop copy | yes, to the two members of the trade and their risk systems | none: they are the counterparties, not the public |
 | `PUT .../phase` response | an uncross's volume and number of trades, to `ADMIN` only | none: the operator is not the public |
 | Metrics (`lob_trades_total`) | the number of trades, no price or volume, to `READ` | none |
