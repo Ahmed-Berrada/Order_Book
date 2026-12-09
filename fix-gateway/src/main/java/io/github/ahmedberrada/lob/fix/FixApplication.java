@@ -149,6 +149,11 @@ final class FixApplication implements Application, EventListener {
     private final OrderRegistry registry = new OrderRegistry();
     /** Sessions suspended by the operator (RK-015): logged out, their Logon refused, their new orders refused. */
     private final Set<SessionID> suspended = ConcurrentHashMap.newKeySet();
+    /**
+     * Sessions the venue is logging out by their kill switch (RK-015), until their logout completes: that logout is no
+     * disconnection (RK-016), even if the session is resumed before it completes.
+     */
+    private final Set<SessionID> venueLogout = ConcurrentHashMap.newKeySet();
     /** Cancel on disconnect (RK-016): none until {@link #cancelOnDisconnect} configures it. */
     private volatile DisconnectGuard disconnects = new DisconnectGuard(Map.of(), (task, delay) -> () -> { },
             session -> { });
@@ -1075,10 +1080,12 @@ final class FixApplication implements Application, EventListener {
         if (suspended.contains(session)) {
             // Its Logon passed the check just before the session was suspended (RK-015): out at once, told nothing.
             LOG.warn("FIX session {} logged on while suspended: logging it out", session);
+            venueLogout.add(session);
             logout(session);
             return;
         }
         LOG.info("FIX session logged on: {}", session);
+        venueLogout.remove(session);              // a kill switch of a session that was not logged on: nothing to undo
         disconnects.loggedOn(session);                                 // RK-016: back within its grace period
         loggedOn.add(session);
         for (InstrumentConfig instrument : service.instruments()) {      // FS-002
@@ -1089,9 +1096,10 @@ final class FixApplication implements Application, EventListener {
     @Override
     public void onLogout(SessionID session) {
         LOG.info("FIX session logged out: {}", session);
-        // RK-016: a session that was logged on, and not logged out by its kill switch (RK-015); the gateway stopping
-        // closed the guard first
-        if (loggedOn.remove(session) && !suspended.contains(session)) {
+        // RK-016: a session that was logged on, and not logged out by its kill switch (RK-015), even one resumed since
+        // the venue sent its Logout; the gateway stopping closed the guard first
+        boolean byTheVenue = venueLogout.remove(session);
+        if (loggedOn.remove(session) && !byTheVenue) {
             disconnects.loggedOut(session);
         }
         announced.keySet().removeIf(audience -> audience.session().equals(session));
@@ -1135,6 +1143,7 @@ final class FixApplication implements Application, EventListener {
      */
     void suspend(SessionID id) {
         suspended.add(id);
+        venueLogout.add(id);
         LOG.warn("FIX session {} suspended: logging it out", id);
         logout(id);
     }
