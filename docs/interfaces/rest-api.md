@@ -25,7 +25,7 @@ carries HTTP Basic credentials, over TLS whenever the port is open beyond loopba
 
 | Role | May |
 |---|---|
-| `READ` | every `GET`: instruments, books, trades made public, order status, the market-data feed |
+| `READ` | every `GET`: instruments, books, trades made public, order status (of the caller's own orders only, AC-017), the market-data feed |
 | `MEMBER` | also enter, replace and cancel orders, for its own member, or its own trader of it (AC-016) |
 | `ADMIN` | also set the trading phase, members' and traders' limits, and their kill switches; may act for any member with `X-Member-Id`, and any of its traders with `X-Trader-Id` |
 
@@ -82,11 +82,13 @@ for `LIMIT` and `MARKET` orders
 | `timeInForce` | `GTC`, `IOC`, `FOK`, `DAY` (`GTC` and `DAY` are rejected on a `MARKET` order) | `GTC` for `LIMIT`, `IOC` for `MARKET` |
 | `postOnly` | `true` or `false`; `LIMIT` only, and only with `GTC` | `false` |
 | `displayQuantity` | The peak of an [iceberg](../rulebook/iceberg-orders.md) order, at most `quantity`; `LIMIT` `GTC` only | `0`, fully visible |
+| `hidden` | `true` asks for the [large-in-scale waiver](../rulebook/pre-trade-transparency-waivers.md): the order rests without being shown (PW-001). `LIMIT` only, `GTC` or `DAY`, without `displayQuantity`; worth at least the instrument's threshold, `price` × `quantity` (PW-002) | `false` |
 
 ```json
 {"side":"BUY","type":"LIMIT","price":"185.25","quantity":10,"timeInForce":"IOC"}
 {"side":"SELL","type":"LIMIT","price":"185.40","quantity":10,"postOnly":true}
 {"side":"SELL","type":"LIMIT","price":"185.40","quantity":5000,"displayQuantity":100}
+{"side":"SELL","type":"LIMIT","price":"185.40","quantity":5000,"hidden":true}
 {"side":"SELL","type":"STOP","stopPrice":"180.00","quantity":10}
 {"side":"BUY","type":"STOP_LIMIT","stopPrice":"190.00","price":"190.50","quantity":10}
 ```
@@ -168,7 +170,8 @@ Replaces a resting order's price and **remaining** quantity (OT-005). The order 
 `priorityKept` is true only when the price is unchanged and the quantity not increased (OT-006). A
 replace that crosses the book trades immediately (OT-007). `404 UNKNOWN_ORDER` if the order is not
 resting; `422` with the engine's reason if the replace is refused, in which case the order is
-unchanged.
+unchanged. A hidden order stays hidden, and its replace is refused with `422 NOT_LARGE_IN_SCALE` unless the new price
+times the new quantity is still at or above the threshold (PW-003).
 
 ### `GET /api/v1/instruments/{symbol}/orders/{orderId}`
 
@@ -177,7 +180,11 @@ unchanged.
 ```
 
 An order that is not resting (filled, cancelled or unknown) returns `resting: false`.
-`restingQuantity` is the full remainder, hidden quantity included: it is meant for the order's owner.
+`restingQuantity` is the full remainder, hidden quantity included, so it is answered to the order's owner only
+(AC-017): a `MEMBER` user of the order's member (a user bound to a trader other than `0`, for that trader's own orders
+only) or an `ADMIN`. To anyone else, a `READ` user or another member's, someone else's order is answered exactly
+as an unknown order: `200` with `resting: false` and `restingQuantity: 0`. The headers `X-Member-Id` and
+`X-Trader-Id` do not apply.
 
 ### Members
 
@@ -248,7 +255,7 @@ cancel.
 ### `GET /api/v1/instruments/{symbol}/book?depth=10`
 
 `depth` is 1 to 100 (default 10). Quantities are what the market may see: an iceberg counts with its
-peak only (IC-002).
+peak only (IC-002), and a hidden order not at all, its price included (PW-006).
 
 ```json
 {
@@ -298,7 +305,7 @@ when the response stopped at `limit`; `next` is then its last publication time. 
 
 | Status | When | `reason` |
 |---|---|---|
-| `400` | Malformed JSON, missing or unknown field, fractional quantity, price, `postOnly` or `displayQuantity` on a market order, depth out of range | — |
+| `400` | Malformed JSON, missing or unknown field, fractional quantity, price, `postOnly`, `displayQuantity` or `hidden` on a market or stop order, depth out of range | — |
 | `404` | Unknown symbol (OE-001) | `UNKNOWN_INSTRUMENT` |
 | `409` | Phase change to the current phase (TP-002); suspending a suspended member or resuming one that is not (RK-004, RK-005); a trader command the engine refuses for another reason than the trader's being already in the state asked (RK-012) | `INVALID_PHASE_TRANSITION`, `INVALID_MEMBER`, `INVALID_TRADER` |
 | `404` | A trader not configured under the member, on the trader endpoints (AC-016) | — |
@@ -306,6 +313,7 @@ when the response stopped at `limit`; `next` is then its last publication time. 
 | `422` | Off-tick price (OE-002) | `OFF_TICK_PRICE` |
 | `422` | Rejected by the engine (CT-007, CT-009, OT-001, OT-004); the body carries the `orderId` it consumed | `INVALID_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `NO_LIQUIDITY`, `INVALID_TIME_IN_FORCE`, `POST_ONLY_WOULD_TRADE`, `INVALID_DISPLAY_QUANTITY`, `STOP_PRICE_ALREADY_REACHED`, `NOT_ALLOWED_IN_PHASE`, `INVALID_TICK_SIZE`, `MEMBER_SUSPENDED`, `TRADER_SUSPENDED`, `RISK_ORDER_QUANTITY`, `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`, `RISK_POSITION` |
 | `422` | Replace refused by the engine (OT-005); the order is unchanged | the same reasons |
+| `422` | A hidden order, or a replace of one, worth less than the instrument's large-in-scale threshold, or in an instrument without one (PW-002, PW-003); not journaled, no order ID. Assessed only once the cheaper checks pass: a hidden order that is `IOC` or `FOK`, has a `displayQuantity` or a price or quantity that is not positive, and a replace in the `CLOSED` phase or with a new price or quantity that is not positive, get the engine's reason instead | `NOT_LARGE_IN_SCALE` |
 | `403` | The member is restricted from this instrument (RK-007): new orders and replaces are refused, cancels are accepted | `RESTRICTED` |
 | `403` | The order would take the member, or its trader, over its credit limit across the venue (RK-008, RK-014); cancels are accepted | `CREDIT_LIMIT` |
 | `429` | The member, or its trader, is over its message rate (OE-008, OE-011) or its order-to-trade ratio for the day (OE-009, OE-011), with `Retry-After` in seconds: until the next message is accepted, or at most until the end of the UTC day (new trades can lift the ratio refusal sooner). Cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT` |

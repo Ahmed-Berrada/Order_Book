@@ -192,6 +192,33 @@ class OrderTypesFixTest {
                 Text.FIELD, "MAX_FLOOR_NOT_ALLOWED_FOR_MARKET"));
     }
 
+    @Test
+    @Rulebook({"PW-001", "PW-002", "PW-003", "PW-006"})
+    void hiddenOrdersWithMaxFloorZero() throws Exception {
+        Message hidden = Orders.limit("S-1", Side.SELL, "185.25", "300");             // 55,575.00
+        hidden.setDecimal(MaxFloor.FIELD, BigDecimal.ZERO);
+        assertReport(member2.next(hidden), Map.of(OrderID.FIELD, "AAPL-1", ExecType.FIELD, "0",
+                LeavesQty.FIELD, "300"));
+        assertThat(venue.service.book("AAPL", 5).join().asks()).isEmpty();
+
+        Message small = Orders.limit("S-2", Side.SELL, "185.25", "100");              // 18,525.00
+        small.setDecimal(MaxFloor.FIELD, BigDecimal.ZERO);
+        assertReport(member2.next(small), Map.of(OrderID.FIELD, "NONE", OrdRejReason.FIELD, "99",
+                Text.FIELD, "NOT_LARGE_IN_SCALE"));
+        assertReplaceReject(member2.next(replace("S-3", "S-1", Side.SELL, "185.25", "200")),
+                CxlRejReason.OTHER, "NOT_LARGE_IN_SCALE");
+        Message ioc = withTif(Orders.limit("S-4", Side.SELL, "185.25", "300"), TimeInForce.IMMEDIATE_OR_CANCEL);
+        ioc.setDecimal(MaxFloor.FIELD, BigDecimal.ZERO);
+        assertReport(member2.next(ioc), Map.of(OrderID.FIELD, "AAPL-2", ExecType.FIELD, "8",
+                OrdRejReason.FIELD, "13", Text.FIELD, "INVALID_DISPLAY_QUANTITY"));
+
+        member1.send(Orders.market("B-1", Side.BUY, "50"));
+        member1.next();
+        assertReport(member1.next(), Map.of(ExecType.FIELD, "F", LastQty.FIELD, "50", LeavesQty.FIELD, "0"));
+        assertReport(member2.next(), Map.of(OrderID.FIELD, "AAPL-1", ExecType.FIELD, "F", LastQty.FIELD, "50",
+                LeavesQty.FIELD, "250"));
+    }
+
     private static Message stop(String clOrdId, char side, String stopPrice, String limitPrice, String quantity) {
         Message order = Orders.order(clOrdId, "AAPL", side, limitPrice == null ? OrdType.STOP : OrdType.STOP_LIMIT,
                 quantity);

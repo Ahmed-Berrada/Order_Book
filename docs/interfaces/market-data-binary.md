@@ -40,6 +40,8 @@ Every message starts with its type (1 byte, ASCII) and the instrument's locate c
 
 An update is: its `L` messages, its `T` messages, then `U`. Apply them when `U` arrives. As on the WebSocket feed, a
 large-in-scale trade whose publication is deferred has no `T` message; its levels are published as any other (TT-006).
+An order resting hidden under the large-in-scale waiver has no `L` message, in updates and snapshots alike, and a
+command that changes only hidden orders sends nothing (PW-006).
 
 ## TCP service
 

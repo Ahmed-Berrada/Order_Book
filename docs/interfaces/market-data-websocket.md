@@ -42,6 +42,11 @@ The whole book, best price first on each side. `feedSequence` is the last update
   [`GET /api/v1/instruments/{symbol}/trades`](rest-api.md#get-apiv1instrumentssymboltradessince) (TT-006).
 - `bestBid` / `bestAsk` are the top of book after the command, `null` for an empty side (MD-003).
 
+Levels, snapshots and the top of book show what is displayed: an iceberg's peak (IC-002), and nothing of an order
+resting hidden under the [large-in-scale waiver](../rulebook/pre-trade-transparency-waivers.md), not even its price
+(PW-006). A command that changes only hidden orders sends no update; a trade with a hidden order is in `trades`, the
+level of the hidden order not being listed.
+
 ## Subscriber obligations
 
 - **Check the sequence.** If an update's `feedSequence` is not the previous one plus 1, the local book is

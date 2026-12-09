@@ -772,8 +772,10 @@ final class FixApplication implements Application, EventListener {
                     ? io.github.ahmedberrada.lob.core.TimeInForce.IOC : timeInForce(tif), selfTrade);
         }
         long display = order.isSetField(MaxFloor.FIELD) ? order.getDecimal(MaxFloor.FIELD).longValueExact() : 0;
+        // MaxFloor 0: nothing shown, the large-in-scale waiver asked for (PW-001)
+        boolean hidden = order.isSetField(MaxFloor.FIELD) && display == 0;
         return new LimitOrder(side, instrument.toTicks(order.getDecimal(Price.FIELD)), lots, timeInForce(tif),
-                order.isSetField(ExecInst.FIELD), display, selfTrade);
+                order.isSetField(ExecInst.FIELD), display, selfTrade, hidden);
     }
 
     /**
@@ -982,8 +984,8 @@ final class FixApplication implements Application, EventListener {
             int reason = switch (refused.reason()) {
                 case UNKNOWN_INSTRUMENT -> OrdRejReason.UNKNOWN_SYMBOL;
                 case STOPPED -> OrdRejReason.EXCHANGE_CLOSED;
-                case OFF_TICK_PRICE, OVERLOADED, HALTED, THROTTLED, ORDER_TO_TRADE_LIMIT, RESTRICTED, CREDIT_LIMIT ->
-                        OrdRejReason.OTHER;
+                case OFF_TICK_PRICE, OVERLOADED, HALTED, THROTTLED, ORDER_TO_TRADE_LIMIT, RESTRICTED, CREDIT_LIMIT,
+                        NOT_LARGE_IN_SCALE -> OrdRejReason.OTHER;
             };
             refuse(session, clOrdId, symbol, side, quantity, reason, refused.reason().name(), party);
         } else {

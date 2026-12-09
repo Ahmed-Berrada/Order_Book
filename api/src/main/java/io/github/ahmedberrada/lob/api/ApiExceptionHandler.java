@@ -46,6 +46,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             case CREDIT_LIMIT -> problem(HttpStatus.FORBIDDEN, "Credit limit exceeded",
                     "This order would take the member over its credit limit across the venue; cancels are still"
                             + " accepted", e.reason().name());
+            case NOT_LARGE_IN_SCALE -> problem(HttpStatus.UNPROCESSABLE_CONTENT, "Not large in scale",
+                    "A hidden order of " + e.symbol() + " must be worth at least its large-in-scale threshold, at"
+                            + " entry and after a replace", e.reason().name());
         };
     }
 

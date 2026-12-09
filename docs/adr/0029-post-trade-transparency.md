@@ -90,7 +90,7 @@ Every other channel was audited:
 |---|---|---|
 | WebSocket and binary level-2 feeds (MD-002, BF-001) | yes, every trade in its update | a deferred trade is left out of its update, then and later |
 | `GET .../book`, `GET /instruments` | no: levels only, no last price | none needed |
-| `GET .../orders/{id}` | the order's remaining quantity, to `READ` callers | none: it is order status, not a trade report |
+| `GET .../orders/{id}` | the order's remaining quantity, to its member and `ADMIN` only (AC-017, added with ADR-0030) | none: it is order status, not a trade report |
 | Order responses, FIX execution reports, drop copy | yes, to the two members of the trade and their risk systems | none: they are the counterparties, not the public |
 | `PUT .../phase` response | an uncross's volume and number of trades, to `ADMIN` only | none: the operator is not the public |
 | Metrics (`lob_trades_total`) | the number of trades, no price or volume, to `READ` | none |
@@ -99,7 +99,8 @@ The level-2 feed still shows the book change a deferred trade makes: displayed q
 at. That is pre-trade transparency, which the venue owes in real time (MiFIR art. 3), and it says that quantity left,
 not whether by a trade or a cancel, at what price against whom. Hiding it would need the large-in-scale waiver for
 orders (art. 4(1)(c)), which the venue does not model: an order that large is displayed like any other, or kept
-partly hidden as an iceberg (IC-002). The deferral protects the trade report, not the order. The deferred trade is
+partly hidden as an iceberg (IC-002). (ADR-0030 later added that waiver: the book change of a trade with a hidden
+order is not shown, as the order never was.) The deferral protects the trade report, not the order. The deferred trade is
 not pushed onto the feeds when it becomes due: the feeds are order-book feeds, sequenced per command (MD-005), and
 the endpoint is where publications are made.
 

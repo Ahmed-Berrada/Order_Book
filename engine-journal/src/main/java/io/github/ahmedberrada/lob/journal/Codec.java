@@ -73,11 +73,11 @@ import java.util.List;
 final class Codec {
 
     static final int MAGIC = 0x4C4F424A;            // "LOBJ"
-    static final short FORMAT_VERSION = 10;
+    static final short FORMAT_VERSION = 11;
     /**
-     * The oldest version this reader reads: 9 only adds codes to 8, and 10 adds codes and a trailing trader to
-     * records, which a record without one, in a file created before version 10, reads as trader 0. Snapshots are
-     * read by their own version.
+     * The oldest version this reader reads: 9 only adds codes to 8, 10 adds codes and a trailing trader to records,
+     * which a record without one, in a file created before version 10, reads as trader 0, and 11 only adds a code
+     * (the hidden limit order, PW-001). Snapshots are read by their own version.
      */
     static final short OLDEST_READABLE_VERSION = 8;
     /** The first version with traders (MB-005). */
@@ -186,7 +186,7 @@ final class Codec {
             out.writeLong(entry.memberId());
             switch (entry.command()) {
                 case LimitOrder order -> {
-                    out.writeByte(1);
+                    out.writeByte(order.hidden() ? 14 : 1);             // the same fields; 14 since version 11
                     out.writeByte(sideCode(order.side()));
                     out.writeLong(order.priceTicks());
                     out.writeLong(order.quantity());
@@ -279,8 +279,8 @@ final class Codec {
             long memberId = in.readLong();
             byte type = in.readByte();
             Command command = switch (type) {
-                case 1 -> new LimitOrder(readSide(in), in.readLong(), in.readLong(), readTif(in), readBoolean(in),
-                        in.readLong(), readSelfTrade(in));
+                case 1, 14 -> new LimitOrder(readSide(in), in.readLong(), in.readLong(), readTif(in), readBoolean(in),
+                        in.readLong(), readSelfTrade(in), type == 14);
                 case 2 -> new MarketOrder(readSide(in), in.readLong(), readTif(in), readSelfTrade(in));
                 case 3 -> new CancelOrder(in.readLong());
                 case 4 -> new ReplaceOrder(in.readLong(), in.readLong(), in.readLong());

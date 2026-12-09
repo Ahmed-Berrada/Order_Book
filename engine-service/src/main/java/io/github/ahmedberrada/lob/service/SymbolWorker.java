@@ -4,6 +4,7 @@ import io.github.ahmedberrada.lob.core.Command;
 import io.github.ahmedberrada.lob.core.OrderBook;
 import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.Side;
+import io.github.ahmedberrada.lob.core.TradingPhase;
 import io.github.ahmedberrada.lob.journal.EventBatch;
 import io.github.ahmedberrada.lob.journal.JournaledEngine;
 import io.github.ahmedberrada.lob.service.RequestRefusedException.Reason;
@@ -75,6 +76,8 @@ final class SymbolWorker implements AutoCloseable {
     private volatile boolean stateUnknown;
     private final CommandObserver observer;
     private final CreditLimits credit;
+    /** The instrument's large-in-scale order threshold, which a replace of a hidden order must meet (PW-003). */
+    private final InstrumentConfig config;
     private final int capacity;
     /**
      * The groups the instrument's thread has finished, in order, waiting to be reported: the listeners run and the
@@ -107,6 +110,13 @@ final class SymbolWorker implements AutoCloseable {
     /** @param credit told after each command what the limited members have at stake here (RK-008), or null */
     SymbolWorker(JournaledEngine engine, int queueCapacity, List<EventListener> listeners,
             CommandObserver observer, CreditLimits credit) {
+        this(engine, queueCapacity, listeners, observer, credit, null);
+    }
+
+    /** @param config the instrument, whose large-in-scale order threshold replaces of hidden orders meet, or null */
+    SymbolWorker(JournaledEngine engine, int queueCapacity, List<EventListener> listeners,
+            CommandObserver observer, CreditLimits credit, InstrumentConfig config) {
+        this.config = config;
         this.credit = credit;
         this.observer = observer;
         this.capacity = queueCapacity;
@@ -164,6 +174,9 @@ final class SymbolWorker implements AutoCloseable {
                 throw new RequestRefusedException(Reason.HALTED, symbol);
             }
             // Refused here, before it is journaled, like a halt: nothing of it reaches the journal or the group.
+            if (command instanceof ReplaceOrder replace && !stillLargeInScale(replace, memberId, traderId)) {
+                throw new RequestRefusedException(Reason.NOT_LARGE_IN_SCALE, symbol);
+            }
             CreditLimits.Reservation forTrader = ofATrader == null ? CreditLimits.Reservation.NONE
                     : reserveForItsTrader(ofATrader, memberId);
             try {
@@ -203,6 +216,25 @@ final class SymbolWorker implements AutoCloseable {
                 : credit.reserveForTrader(symbol, replace, memberId, trader);
     }
 
+    /**
+     * Whether a replace leaves a hidden order large in scale (PW-003), never so in an instrument that no longer has a
+     * threshold: true for any other order, and for an order the sender may not replace, which the engine rejects as
+     * unknown (MB-003, MB-007), so that a refusal never tells a member that someone else's order is hidden.
+     */
+    private boolean stillLargeInScale(ReplaceOrder replace, long memberId, long traderId) {
+        if (config == null || !engine.book().isHidden(replace.orderId())
+                || engine.phase() == TradingPhase.CLOSED) {      // the engine's NOT_ALLOWED_IN_PHASE comes first
+            return true;
+        }
+        long owner = memberId == 0 ? 0 : engine.book().traderOf(memberId, replace.orderId());
+        boolean owned = memberId == 0 || (owner >= 0 && (traderId == 0 || owner == traderId));
+        // A quantity or price that is not positive: the engine's INVALID_QUANTITY or INVALID_PRICE, as for an entry.
+        // A suspended member or trader has no resting order (RK-004, RK-012): the engine answers its replace
+        // UNKNOWN_ORDER, never this check.
+        return !owned || replace.quantity() <= 0 || replace.priceTicks() <= 0
+                || config.isLargeInScale(replace.priceTicks(), replace.quantity());
+    }
+
     /** Stops the instrument (OE-006) and says why in the log, once: the runbook starts from that line. */
     private void halt(UncheckedIOException cause) {
         halt("its journal could not be written", cause);
@@ -237,6 +269,23 @@ final class SymbolWorker implements AutoCloseable {
     /** Remaining quantity of a resting order, 0 if it is not resting. */
     CompletableFuture<Long> restingQuantity(long orderId) {
         return enqueue(() -> engine.book().restingQuantity(orderId));
+    }
+
+    /**
+     * Remaining quantity of a resting order if it belongs to the member and, for a trader other than 0, to the trader;
+     * 0 otherwise, as for an order not resting (AC-017). Member 0 sees every order, a negative member none.
+     */
+    CompletableFuture<Long> restingQuantity(long orderId, long memberId, long traderId) {
+        return enqueue(() -> {
+            OrderBook book = engine.book();
+            if (memberId != 0) {
+                long owner = memberId < 0 ? -1 : book.traderOf(memberId, orderId);
+                if (owner < 0 || (traderId != 0 && owner != traderId)) {
+                    return 0L;
+                }
+            }
+            return book.restingQuantity(orderId);
+        });
     }
 
     /** Commands waiting for the instrument's thread (for metrics). */

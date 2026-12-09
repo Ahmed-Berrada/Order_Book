@@ -145,4 +145,29 @@ class TransparencyConfigurationTest {
         runner().withPropertyValues("lob.transparency.changes[0].trading-day-end=17:00")    // no effective date
                 .run(context -> assertThat(context).hasFailed());
     }
+
+    @Test
+    @Rulebook({"PW-001", "PW-002", "PW-003"})
+    void aHiddenOrderStaysHiddenAcrossARestartEvenWithoutItsThreshold() {
+        runner().withPropertyValues("lob.transparency.instruments[0].large-in-scale-order=50000").run(context -> {
+            assertThat(context).hasNotFailed();
+            MatchingService service = context.getBean(MatchingService.class);
+            assertThat(service.instrument("AAPL").orElseThrow().largeInScaleOrder()).isEqualByComparingTo("50000");
+            service.submit("AAPL", LimitOrder.hidden(Side.SELL, 10_000, 500,
+                    io.github.ahmedberrada.lob.core.TimeInForce.GTC)).join();                   // 50,000.00
+            assertThat(service.book("AAPL", 5).join().asks()).isEmpty();
+        });
+        runner().run(context -> {
+            MatchingService service = context.getBean(MatchingService.class);
+            assertThat(service.instrument("AAPL").orElseThrow().largeInScaleOrder()).isNull();
+            assertThat(service.book("AAPL", 5).join().asks()).as("still hidden").isEmpty();
+            assertThat(service.restingQuantity("AAPL", 1).join()).isEqualTo(500);
+            assertThat(service.submit("AAPL", new io.github.ahmedberrada.lob.core.ReplaceOrder(1, 10_000, 600)))
+                    .as("assessed as an entry: no hidden order without a threshold").failsWithin(
+                            java.time.Duration.ofSeconds(5)).withThrowableThat().withMessageContaining(
+                            "NOT_LARGE_IN_SCALE");
+        });
+        runner().withPropertyValues("lob.transparency.instruments[0].large-in-scale-order=0")
+                .run(context -> assertThat(context).hasFailed());
+    }
 }

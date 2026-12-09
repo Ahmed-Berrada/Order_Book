@@ -265,8 +265,9 @@ final class CreditLimits {
      * Only what changed reaches the accounts.
      */
     void report(String symbol, JournaledEngine engine) {
-        Prices now = new Prices(engine.lastTradePriceTicks(), engine.book().bestBid().orElse(0),
-                engine.book().bestAsk().orElse(0));
+        // The displayed best prices: hidden orders left out (PW-006), so that a refusal says nothing of them.
+        Prices now = new Prices(engine.lastTradePriceTicks(), engine.book().displayedBestBid().orElse(0),
+                engine.book().displayedBestAsk().orElse(0));
         if (!now.equals(prices.get(symbol))) {
             prices.put(symbol, now);
         }
@@ -309,7 +310,8 @@ final class CreditLimits {
     }
 
     /**
-     * What a command could put at stake, in ticks times lots, at the prices the instrument last reported. A buy is
+     * What a command could put at stake, in ticks times lots, at the prices the instrument last reported, the best
+     * bid and ask being the displayed ones, without hidden orders (PW-006): a refusal must not reveal one. A buy is
      * reckoned at its price: it trades at that or lower. A sell is reckoned at its price or the best bid if higher:
      * it trades at the bids, and its position then counts at the trade price. A replace, whose side the service does
      * not know, is reckoned as a sell. A stop counts at its limit or its stop price, whichever is higher. A market

@@ -107,7 +107,8 @@ public final class RecordsExport {
                 row.order(e.orderId()).record("NEW_ORDER");
                 switch (command) {
                     case LimitOrder c -> row.side(c.side().name()).type("LIMIT").tif(c.timeInForce().name())
-                            .price(c.priceTicks()).quantity(c.quantity());
+                            .price(c.priceTicks()).quantity(c.quantity())
+                            .detail(c.hidden() ? "large in scale, hidden" : null);           // PW-001
                     case MarketOrder c -> row.side(c.side().name()).type("MARKET").tif(c.timeInForce().name())
                             .quantity(c.quantity());
                     case StopOrder c -> row.side(c.side().name()).type(c.limitPriceTicks() == 0 ? "STOP" : "STOP_LIMIT")
