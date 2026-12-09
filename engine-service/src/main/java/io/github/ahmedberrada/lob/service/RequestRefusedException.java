@@ -29,7 +29,9 @@ public final class RequestRefusedException extends RuntimeException {
         /** The member may not enter orders in this instrument (RK-007). */
         RESTRICTED,
         /** The order would take the member over its credit limit across the venue (RK-008). */
-        CREDIT_LIMIT
+        CREDIT_LIMIT,
+        /** A hidden order, or a replace of one, below the instrument's large-in-scale threshold (PW-002, PW-003). */
+        NOT_LARGE_IN_SCALE
     }
 
     private final Reason reason;

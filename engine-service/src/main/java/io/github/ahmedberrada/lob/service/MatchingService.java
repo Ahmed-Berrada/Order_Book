@@ -187,7 +187,7 @@ public final class MatchingService implements AutoCloseable {
                     credit.report(config.symbol(), engine);      // positions and orders recovered (RK-008)
                 }
                 workers.put(config.symbol(), new SymbolWorker(engine, queueCapacity, listeners, observer,
-                        credit.isEmpty() ? null : credit));
+                        credit.isEmpty() ? null : credit, config));
             }
         } catch (IOException | RuntimeException e) {
             IOException closeFailure = closeAll(workers.values());
@@ -242,6 +242,10 @@ public final class MatchingService implements AutoCloseable {
             if (entersOrder(command) && restricted.getOrDefault(memberId, java.util.Set.of()).contains(symbol)) {
                 return CompletableFuture.failedFuture(new RequestRefusedException(Reason.RESTRICTED, symbol));
             }
+            if (command instanceof io.github.ahmedberrada.lob.core.LimitOrder order && order.hidden()
+                    && !instruments.get(symbol).isLargeInScale(order.priceTicks(), order.quantity())) {
+                return CompletableFuture.failedFuture(new RequestRefusedException(Reason.NOT_LARGE_IN_SCALE, symbol));
+            }
             CreditLimits.Reservation reservation;
             try {
                 reservation = credit.reserve(symbol, command, memberId, traderId);
@@ -262,16 +266,18 @@ public final class MatchingService implements AutoCloseable {
             if (result.isCompletedExceptionally()) {
                 throttles.release(symbol, command, memberId, traderId);  // refused before the queue: not a message
             }
-            if (traderId == 0 && command instanceof ReplaceOrder && credit.hasLimitedTraders(memberId)) {
-                // Its instrument may refuse it with the credit limit of the order's trader (RK-014), before journaling
-                // it: answered once what it counted is given back, so that the member's next message finds it.
+            if (command instanceof ReplaceOrder) {
+                // Its instrument may refuse it with the credit limit of the order's trader (RK-014), or as a hidden order
+                // no longer large in scale (PW-003), before journaling it: answered once what it counted is given back,
+                // so that the member's next message finds it.
                 CompletableFuture<EventBatch> answered = new CompletableFuture<>();
                 result.whenComplete((batch, failure) -> {
                     if (failure != null && CreditLimits.knownOutcome(failure)) {
                         credit.release(reservation);
                     }
                     if (unwrap(failure) instanceof RequestRefusedException refused
-                            && refused.reason() == Reason.CREDIT_LIMIT) {
+                            && (refused.reason() == Reason.CREDIT_LIMIT
+                                    || refused.reason() == Reason.NOT_LARGE_IN_SCALE)) {
                         throttles.release(symbol, command, memberId, traderId);  // never journaled: not a message
                     }
                     if (failure != null) {
