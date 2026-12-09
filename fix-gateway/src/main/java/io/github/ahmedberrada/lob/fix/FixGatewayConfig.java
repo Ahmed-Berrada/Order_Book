@@ -2,6 +2,7 @@ package io.github.ahmedberrada.lob.fix;
 
 import io.github.ahmedberrada.lob.core.SelfTradeMode;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -26,10 +27,55 @@ import java.util.Set;
  *                        SP-004); every member is its own self-trade prevention group
  * @param traderIds       the trader of sessions that act for a trader of their configured member (MB-005); any
  *                        other session is trader 0, the member itself. One session per trader
+ * @param cancelOnDisconnect the member sessions whose party's orders are cancelled when they disconnect and do not log
+ *                        on again within a grace period (RK-016); any other session's orders stay in the book
  */
 public record FixGatewayConfig(
         String bindAddress, int port, String senderCompId, List<String> memberCompIds, List<String> dropCopyCompIds,
-        Path storeDirectory, SelfTradeMode selfTradeMode, Map<String, Long> memberIds, Map<String, Long> traderIds) {
+        Path storeDirectory, SelfTradeMode selfTradeMode, Map<String, Long> memberIds, Map<String, Long> traderIds,
+        Map<String, CancelOnDisconnect> cancelOnDisconnect) {
+
+    /**
+     * Cancel on disconnect for one session (RK-016). The scope names what is cancelled, and must be the session's own:
+     * a trader's session cancels its trader's orders, a member's own session all its member's.
+     *
+     * @param scope what is cancelled: {@link Scope#TRADER} for a trader's session, {@link Scope#MEMBER} for a member's
+     *              own session (trader 0)
+     * @param grace how long the session may stay disconnected before its orders are cancelled; zero, at once
+     */
+    public record CancelOnDisconnect(Scope scope, Duration grace) {
+
+        /** What a session's disconnection cancels. */
+        public enum Scope {
+            /** The orders of the session's trader, in every instrument, whoever entered them (RK-013). */
+            TRADER,
+            /** All the orders of the session's member, in every instrument, its traders' included (RK-006). */
+            MEMBER
+        }
+
+        public CancelOnDisconnect {
+            Objects.requireNonNull(scope, "scope");
+            Objects.requireNonNull(grace, "grace");
+            if (grace.isNegative()) {
+                throw new IllegalArgumentException("a negative grace period for cancel on disconnect: " + grace);
+            }
+        }
+    }
+
+    /** No session cancels its orders on disconnect. */
+    public FixGatewayConfig(
+            String bindAddress, int port, String senderCompId, List<String> memberCompIds,
+            List<String> dropCopyCompIds, Path storeDirectory, SelfTradeMode selfTradeMode,
+            Map<String, Long> memberIds, Map<String, Long> traderIds) {
+        this(bindAddress, port, senderCompId, memberCompIds, dropCopyCompIds, storeDirectory, selfTradeMode,
+                memberIds, traderIds, Map.of());
+    }
+
+    /** This configuration, with cancel on disconnect for the sessions given (RK-016). */
+    public FixGatewayConfig withCancelOnDisconnect(Map<String, CancelOnDisconnect> sessions) {
+        return new FixGatewayConfig(bindAddress, port, senderCompId, memberCompIds, dropCopyCompIds, storeDirectory,
+                selfTradeMode, memberIds, traderIds, sessions);
+    }
 
     /** Every session acts for its member itself, trader 0. */
     public FixGatewayConfig(
@@ -85,6 +131,7 @@ public record FixGatewayConfig(
         Objects.requireNonNull(bindAddress, "bindAddress");
         memberIds = Map.copyOf(memberIds);
         traderIds = Map.copyOf(traderIds);
+        cancelOnDisconnect = Map.copyOf(cancelOnDisconnect);
         Objects.requireNonNull(senderCompId, "senderCompId");
         Objects.requireNonNull(storeDirectory, "storeDirectory");
         Objects.requireNonNull(selfTradeMode, "selfTradeMode");
@@ -124,6 +171,22 @@ public record FixGatewayConfig(
             if (!parties.add(List.of(id, trader == null ? 0L : trader))) {
                 throw new IllegalArgumentException("the FIX session " + member + " acts for the same trader of member "
                         + id + " as another session: one session per trader");
+            }
+        }
+        // RK-016: the scope says what a disconnection cancels, so it must be the session's own: a trader's session
+        // cannot cancel its member's orders, nor the member's own session only some of them.
+        for (Map.Entry<String, CancelOnDisconnect> session : cancelOnDisconnect.entrySet()) {
+            if (!memberCompIds.contains(session.getKey())) {
+                throw new IllegalArgumentException("cancel on disconnect for " + session.getKey()
+                        + ", which is not a member session (RK-016)");
+            }
+            CancelOnDisconnect.Scope own = traderIds.containsKey(session.getKey())
+                    ? CancelOnDisconnect.Scope.TRADER : CancelOnDisconnect.Scope.MEMBER;
+            if (session.getValue().scope() != own) {
+                throw new IllegalArgumentException("cancel on disconnect for " + session.getKey() + " has scope "
+                        + session.getValue().scope() + ", but the session acts for its "
+                        + (own == CancelOnDisconnect.Scope.TRADER ? "trader" : "member itself")
+                        + ": its scope is " + own + " (RK-016)");
             }
         }
     }

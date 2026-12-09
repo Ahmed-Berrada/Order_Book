@@ -115,6 +115,36 @@ session itself is in memory too and a restart lifts it; the trader's suspension 
 that the switch takes to wait for the submissions in flight, a cost on every order for a window that the member's own
 session's switch, which cancels nothing, leaves open anyway.
 
+### 11. Cancel on disconnect, a mass cancel of the session's principal after a grace period (amended 2026-12-09)
+
+Venues commonly cancel a member's orders when its session is lost, at its request, so that a crashed engine or a
+broken line does not leave orders working that nobody watches. A session configured for it (RK-016) that goes from logged on to logged out, of
+its own accord, by a dropped connection or a heartbeat timeout (QuickFIX/J's `onLogout` in every case), arms a timer
+for its grace period; a Logon before it ends disarms it, and its end submits `MassCancel` for the session's member and
+trader to every instrument, as the member's own `35=q` would. A session has at most one timer, and whichever of the
+timer and the next Logon takes it first wins, so a session back on is never cancelled for its earlier disconnection.
+The timers run on a scheduler of the gateway's own, which tests replace with one whose time they move: the grace period
+is a duration, not a time of day, so the venue's clock (TimeSource) has nothing to add.
+
+- **The reason stays `MASS_CANCEL` in the engine and the journal.** A reason of its own would need a new command or a
+  field on `MassCancel`, a new cancel code and journal format 11, which an older binary refuses, for what the journal
+  already says: who cancelled (the member and trader of `MassCancelled`) and that it was everything they had. The FIX
+  reports, which the gateway builds knowing why it sent the command, say `CANCEL_ON_DISCONNECT`; feeds and REST say
+  `MASS_CANCEL`. The gateway's log records each disconnection, timer and cancel.
+- **The scope is configured and must match the session.** A trader's session cancels its trader's orders (RK-013), REST
+  ones included since they are the same principal's, as its kill switch does (§10). The member's own session can only
+  cancel all its member's (RK-006): the journal cannot tell its orders from the member's REST orders or its traders'
+  (§10). So the operator states the scope, `TRADER` or `MEMBER`, and a scope that is not the session's own stops the
+  venue: no one gets the member-wide cancel by configuring a trader's session, nor believes the member's own session
+  cancels only its own orders. Rejected: refusing cancel on disconnect for the member's own session, which leaves a firm
+  with one session without it; and cancelling the orders the gateway remembers the session entering, lost at a restart
+  and blind to orders in flight (§10).
+- **Logouts the venue causes cancel nothing.** The session kill switch (RK-015) has its own semantics, which cancel on
+  disconnect must not widen. Stopping the venue logs every session out, but orders are recovered at the restart, so
+  cancelling them would turn every restart into a mass cancel; the timers are dropped and not re-armed at the restart.
+  Rejected: persisting the timers, which needs a journal of the gateway for a rare case the operator's mass cancel
+  covers.
+
 ## Consequences
 
 - ➕ Limits, positions and kill switches per trader replay exactly and are in every snapshot.
@@ -123,3 +153,4 @@ session's switch, which cancels nothing, leaves open anyway.
 - ➖ No downgrade once version 10 records are written.
 - ➖ A member's own session's kill switch cancels none of its orders, and a restart lifts a session's block.
 - ➖ No trader per order on a shared FIX session.
+- ➖ Cancel on disconnect is journaled as a mass cancel, and its grace periods do not survive a restart.

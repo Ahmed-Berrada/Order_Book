@@ -220,3 +220,23 @@ Resuming (`DELETE`) resumes the trader of a trader's session in every instrument
 again. The block of the session itself is kept in memory: a restart of the venue lifts it, while a trader's suspension
 is journaled and stays (RK-012). A session suspended with its trader may be logged on again only through this
 endpoint; resuming the trader alone (RK-012) does not unblock its session.
+
+**RK-016: Cancel on disconnect.** A member's FIX session may be configured to cancel on disconnect
+(`lob.fix.cancel-on-disconnect.<CompID>`, with a `scope` and a `grace` period, `5s` by default; a session left out keeps
+its orders when it disconnects, as before). When such a session, once logged on, is logged out, by its own Logout, a
+dropped connection or a heartbeat timeout, and has not logged on again when its grace period ends, the venue cancels its
+party's open orders, resting orders and parked stops, on both sides, in every instrument: a mass cancel (RK-006) for
+the session's member and trader, journaled as any, its orders cancelled with `MASS_CANCEL` and reported over FIX with
+`Text=CANCEL_ON_DISCONNECT`. A grace period of `0s` cancels at once. A Logon within the grace period cancels nothing; a
+later disconnection starts a grace period anew. The scope names what is cancelled and must be what the session acts for,
+or the venue does not start:
+- `TRADER`, for a trader's session: its trader's orders (RK-013), entered over FIX or REST, and nothing of the member's
+  other traders or of the member itself;
+- `MEMBER`, for a member's own session, trader `0`: all the member's orders, its traders' and those entered over REST
+  included (RK-006), since the venue cannot tell the orders of the member's own session from the member's others
+  (RK-015).
+
+The member is neither suspended nor blocked and may enter orders again as soon as it logs on. A logout the venue causes
+cancels nothing: the session's kill switch (RK-015), which cancels what RK-015 says, and the venue stopping, since orders
+outlive a restart; a grace period running when the venue stops is dropped, and a session that does not log on
+after a restart cancels nothing. An instrument that refuses the mass cancel (a halt, a full queue) keeps the orders there.
