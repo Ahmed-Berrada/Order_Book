@@ -45,6 +45,8 @@ class HiddenOrderTest {
         OrderBook book = engine.book();
         assertThat(book.depth(SELL)).containsExactly(new OrderBook.Level(100, 500, 1));
         assertThat(book.displayedDepth(SELL)).isEmpty();                 // not even the price
+        assertThat(book.bestAsk()).hasValue(100);
+        assertThat(book.displayedBestAsk()).isEmpty();                   // nor the best offer (RK-008 prices)
         assertThat(book.isHidden(1)).isTrue();
         assertThat(book.isHidden(2)).isFalse();
         assertThat(book.restingQuantity(1)).isEqualTo(500);              // the member's order status still sees it
@@ -53,6 +55,13 @@ class HiddenOrderTest {
         assertThat(book.displayedDepth(SELL)).containsExactly(new OrderBook.Level(100, 5, 1));
         assertThat(book.isHidden(3)).isFalse();
         assertThat(engine.snapshot().restingOrders()).extracting(RestingOrder::hidden).containsExactly(false, true);
+        assertThat(book.displayedBestAsk()).hasValue(100);
+
+        hidden(BUY, 90, 500);
+        assertThat(book.displayedBestBid()).isEmpty();
+        limit(BUY, 80, 5);
+        assertThat(book.bestBid()).hasValue(90);
+        assertThat(book.displayedBestBid()).as("the best price holding a shown order").hasValue(80);
     }
 
     @Test

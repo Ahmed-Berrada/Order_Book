@@ -242,7 +242,7 @@ public final class MatchingService implements AutoCloseable {
             if (entersOrder(command) && restricted.getOrDefault(memberId, java.util.Set.of()).contains(symbol)) {
                 return CompletableFuture.failedFuture(new RequestRefusedException(Reason.RESTRICTED, symbol));
             }
-            if (command instanceof io.github.ahmedberrada.lob.core.LimitOrder order && order.hidden()
+            if (command instanceof io.github.ahmedberrada.lob.core.LimitOrder order && hiddenAsRequired(order)
                     && !instruments.get(symbol).isLargeInScale(order.priceTicks(), order.quantity())) {
                 return CompletableFuture.failedFuture(new RequestRefusedException(Reason.NOT_LARGE_IN_SCALE, symbol));
             }
@@ -343,6 +343,27 @@ public final class MatchingService implements AutoCloseable {
     /** Remaining quantity of a resting order, or 0 if the order is not resting. */
     public CompletableFuture<Long> restingQuantity(String symbol, long orderId) {
         return withWorker(symbol, worker -> worker.restingQuantity(orderId));
+    }
+
+    /**
+     * Remaining quantity of a resting order as a member or one of its traders may see it (AC-017): the order's, if it
+     * belongs to that member and, for a trader other than 0, to that trader (MB-003, MB-007); otherwise 0, as for an
+     * order that is not resting, so that nobody learns of another's order. Member 0, the operator, sees every order;
+     * a negative member, nobody's. Decided on the instrument's thread, with the order's owner as it is then.
+     */
+    public CompletableFuture<Long> restingQuantity(String symbol, long orderId, long memberId, long traderId) {
+        return withWorker(symbol, worker -> worker.restingQuantity(orderId, memberId, traderId));
+    }
+
+    /**
+     * Whether a limit order asks for the waiver in a form the engine accepts (PW-001): hidden, a time in force that
+     * rests, no display quantity, a positive price and quantity. Only such an order is held to the threshold before
+     * the instrument (PW-002); any other is rejected by the engine with its own reason, as the FIX rules of engagement
+     * list it, so that the cheaper checks come first.
+     */
+    private static boolean hiddenAsRequired(io.github.ahmedberrada.lob.core.LimitOrder order) {
+        return order.hidden() && order.timeInForce().rests() && order.displayQuantity() == 0
+                && order.priceTicks() > 0 && order.quantity() > 0;
     }
 
     /** The listed instrument with this symbol, if any. */

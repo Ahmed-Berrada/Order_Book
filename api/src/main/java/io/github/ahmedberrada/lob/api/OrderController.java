@@ -141,9 +141,16 @@ class OrderController {
         });
     }
 
+    /**
+     * The status of an order, for its member, its trader or the operator only (AC-017): to anyone else an order of
+     * another is answered exactly as an unknown one, decided on the instrument's thread, so a hidden order's
+     * remainder is never told to the market (PW-006).
+     */
     @GetMapping("/{orderId}")
-    CompletableFuture<OrderStatusResponse> orderStatus(@PathVariable String symbol, @PathVariable long orderId) {
-        return service.restingQuantity(symbol, orderId)
+    CompletableFuture<OrderStatusResponse> orderStatus(@PathVariable String symbol, @PathVariable long orderId,
+            Authentication authentication) {
+        MemberResolver.Party viewer = members.viewer(authentication);
+        return service.restingQuantity(symbol, orderId, viewer.memberId(), viewer.traderId())
                 .thenApply(resting -> new OrderStatusResponse(orderId, resting > 0, resting));
     }
 

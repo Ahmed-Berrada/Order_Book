@@ -32,7 +32,8 @@ exactly.
 
 **DC-001: Every execution is copied.** Every ExecutionReport sent to a member session is also sent to
 each drop copy session, marked as a copy (`CopyMsgIndicator=Y`) and naming the member it was sent to
-(`OnBehalfOfCompID`).
+(`OnBehalfOfCompID`). Drop copy sessions are venue-wide, for the operator and the clearing house, never a member's:
+they see every member's orders, those hidden under the large-in-scale waiver included (PW-006).
 
 **DC-002: Read only.** A drop copy session cannot trade: every application message it sends is
 rejected.

@@ -20,7 +20,7 @@ The venue offers no other waiver: not the reference price waiver (art. 4(1)(a)),
 over FIX with `MaxFloor` (111) `= 0`, the order showing nothing. Only a LIMIT order that rests can be hidden: time
 in force GTC or DAY, with or without post-only. A hidden order with a display quantity (an iceberg cannot be hidden
 too), or with time in force IOC or FOK, is rejected by the engine with `INVALID_DISPLAY_QUANTITY`, quantity and price
-being checked first (IC-001). MARKET and STOP orders cannot be hidden. The venue never hides an order the member did
+being checked first (IC-001); all of these come before the threshold of PW-002. MARKET and STOP orders cannot be hidden. The venue never hides an order the member did
 not ask to hide. A hidden order is journaled as such (command type 14, journal format 11), and its resting order
 shows a displayed quantity of 0 in the events and snapshots; after a restart or a failover it is still hidden.
 
@@ -29,12 +29,19 @@ currency: the large-in-scale threshold of RTS 1 Annex II Table 1 for the instrum
 turnover, as the operator reads it; the venue neither computes the turnover nor carries the table. A hidden order is
 accepted only if its value at entry, its limit price times its quantity, exactly, is at or above that threshold (a
 value equal to it reaches it). Otherwise, and for every hidden order in an instrument without a threshold, the
-request is refused before the instrument with `NOT_LARGE_IN_SCALE`: it is not journaled, and has no order ID.
+request is refused before the instrument with `NOT_LARGE_IN_SCALE`: it is not journaled, and has no order ID. The
+threshold is assessed only for an order that may be hidden (PW-001) with a positive price and quantity; any other
+goes to the engine, which rejects it with its own reason. Being assessed before the instrument, it comes before the
+trading phase and the member's suspension: a hidden order below the threshold is refused `NOT_LARGE_IN_SCALE` in the
+`CLOSED` phase, or from a suspended member, too.
 
 **PW-003: An amendment is assessed again.** A replace of a hidden order is assessed like an entry (RTS 1 art. 7
 speaks of an order large in scale at the point of entry or following any amendment): unless its new price times its
 new quantity is at or above the threshold, it is refused before the instrument with `NOT_LARGE_IN_SCALE`, and the
-order stays as it was. An accepted replace keeps the order hidden and follows the priority rules of OT-006 within
+order stays as it was. It is assessed on the instrument's thread, after what the engine would refuse first: a
+replace in the `CLOSED` phase gets `NOT_ALLOWED_IN_PHASE`, one with a new price or quantity that is not positive
+`INVALID_PRICE` or `INVALID_QUANTITY`, whatever its value; a suspended member or trader has no resting order (RK-004,
+RK-012), so its replace gets `UNKNOWN_ORDER`. An accepted replace keeps the order hidden and follows the priority rules of OT-006 within
 the hidden orders at its price (PW-005).
 
 **PW-004: Partial fills.** A hidden order stays hidden after partial fills, even once its remainder is worth less than
@@ -55,9 +62,19 @@ order that would trade with it is rejected (OT-004), and self-trade prevention a
 quantity nor its number of orders, nor a price at which only hidden orders rest, nor the best bid and offer, in the
 level-2 feeds (snapshots, updates and the images given on reconnection, MD-001 to MD-006, BF-001), and in
 `GET .../book`. A command that changes only hidden orders changes no level, so it publishes no level. The member sees
-its own order as any other: the order's acknowledgement, `GET .../orders/{id}` and its execution reports. A trade
+its own order as any other: the order's acknowledgement, `GET .../orders/{id}` and its execution reports;
+`GET .../orders/{id}` answers anyone else, a `READ` user or another member, as for an unknown order (AC-017). The
+operator sees it too, and so does every drop copy session, which is the venue's or its clearing's and copies every
+member's execution reports (DC-001). The best bid and offer at which credit limits reckon an order exclude hidden
+orders (RK-008), so that a refusal does not reveal one. A trade
 with a hidden order is a trade like any other: published under the post-trade rules, at once or deferred if it is
 large in scale itself (TT-003, TT-004), its book change being only that of the incoming order.
+
+What cannot be kept from the market is the effect of a trade with a hidden order: an incoming order that would trade
+with a hidden order priced outside the volatility band breaches it like any other fill (VI-002), and the
+interruption that follows is public (VI-003: `VolatilityInterruption` with the price that breached, and the phase
+change), telling the market that executable interest rested at that price. This is inherent: the band protects the
+market from trades at such prices, whoever's order would make them.
 
 **PW-007: Call phases and auctions.** A hidden order may be entered, replaced and cancelled during a call phase like
 any order (TP-005, TP-006), and stays hidden: unlike an iceberg (TP-008), it is not shown in full during the call.
