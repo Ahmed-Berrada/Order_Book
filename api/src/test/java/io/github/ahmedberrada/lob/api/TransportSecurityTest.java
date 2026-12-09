@@ -77,7 +77,7 @@ class TransportSecurityTest {
     @Test
     void fixBeyondLoopbackNeedsTls() {
         LobProperties.FixProperties open = new LobProperties.FixProperties(true, "0.0.0.0", 9878, "LOB",
-                java.util.List.of("M1"), java.util.List.of(), null, null, java.util.Map.of(), null);
+                java.util.List.of("M1"), java.util.List.of(), null, null, java.util.Map.of(), null, java.util.Map.of());
         org.springframework.mock.env.MockEnvironment environment = new org.springframework.mock.env.MockEnvironment()
                 .withProperty("server.address", "127.0.0.1");
         LobProperties.SecurityProperties security = new LobProperties.SecurityProperties(true, java.util.List.of(), 5,
@@ -87,7 +87,8 @@ class TransportSecurityTest {
                 .withMessageContaining("FIX on 0.0.0.0 (lob.fix.tls)");
         LobProperties.FixProperties tls = new LobProperties.FixProperties(true, "0.0.0.0", 9878, "LOB",
                 java.util.List.of("M1"), java.util.List.of(), null, null, java.util.Map.of(),
-                new LobProperties.FixTlsProperties(true, null, null, "PKCS12", null, null, "PKCS12", false, true));
+                new LobProperties.FixTlsProperties(true, null, null, "PKCS12", null, null, "PKCS12", false, true),
+                java.util.Map.of());
         TransportSecurity.check(properties(tls, security), environment);
         org.assertj.core.api.Assertions.assertThatIllegalStateException()
                 .isThrownBy(() -> FixConfiguration.tls(tls.tls())).withMessageContaining("key-store");

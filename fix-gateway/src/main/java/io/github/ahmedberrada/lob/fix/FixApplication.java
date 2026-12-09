@@ -31,6 +31,7 @@ import io.github.ahmedberrada.lob.service.InstrumentConfig;
 import io.github.ahmedberrada.lob.service.MatchingService;
 import io.github.ahmedberrada.lob.service.RequestRefusedException;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -109,6 +110,9 @@ final class FixApplication implements Application, EventListener {
     /** Why a suspended session's orders, replaces and Logon are refused, and why it is logged out (RK-015). */
     static final String SESSION_SUSPENDED = "SESSION_SUSPENDED";
 
+    /** The Text of the reports of orders cancelled because their session disconnected (RK-016). */
+    static final String CANCEL_ON_DISCONNECT = "CANCEL_ON_DISCONNECT";
+
     /** ExecInst {@code 6}, Participate don't initiate: the only supported value, meaning post-only (OT-004). */
     private static final String POST_ONLY = String.valueOf(ExecInst.PARTICIPATE_DONT_INITIATE);
 
@@ -133,6 +137,13 @@ final class FixApplication implements Application, EventListener {
     private final OrderRegistry registry = new OrderRegistry();
     /** Sessions suspended by the operator (RK-015): logged out, their Logon refused, their new orders refused. */
     private final Set<SessionID> suspended = ConcurrentHashMap.newKeySet();
+    /** Cancel on disconnect (RK-016): none until {@link #cancelOnDisconnect} configures it. */
+    private volatile DisconnectGuard disconnects = new DisconnectGuard(Map.of(), (task, delay) -> () -> { },
+            session -> { });
+
+    /** Attached to the mass cancels of a session's disconnection, whose reports say why (RK-016). */
+    private record DisconnectContext(SessionID session) {
+    }
 
     /** Attached to a NewOrderSingle's command, so its events can be reported to its sender. */
     private record NewOrderContext(SessionID session, String clOrdId, InstrumentConfig instrument, char side,
@@ -168,6 +179,47 @@ final class FixApplication implements Application, EventListener {
     FixApplication(MatchingService service, Sender sender, List<SessionID> dropCopies,
             Map<SessionID, SelfTradeInstruction> selfTrade) {
         this(service, sender, dropCopies, selfTrade, LogonAuthenticator.ALLOW_ALL);
+    }
+
+    /**
+     * Cancels the orders of these sessions' parties when they disconnect and do not log on again within their grace
+     * period (RK-016). Called before the acceptor starts.
+     */
+    void cancelOnDisconnect(Map<SessionID, Duration> graces, DisconnectGuard.Scheduler scheduler) {
+        this.disconnects = new DisconnectGuard(graces, scheduler, this::cancelOrdersOf);
+    }
+
+    /**
+     * RK-016: a mass cancel of the session's party in every instrument, journaled as any (RK-006, RK-013): for a
+     * trader's session, its trader's orders; for a member's own session, trader 0, all its member's. Each order's
+     * report, sent to its own session or stored for it until it logs on, says {@code CANCEL_ON_DISCONNECT}.
+     */
+    private void cancelOrdersOf(SessionID session) {
+        long member = memberOf(session);
+        long trader = traderOf(session);
+        for (InstrumentConfig instrument : service.instruments()) {
+            String symbol = instrument.symbol();
+            service.submit(symbol, MassCancel.all(), member, trader, new DisconnectContext(session))
+                    .whenComplete((batch, failure) -> {
+                        if (failure == null) {
+                            LOG.warn("Cancel on disconnect of {} in {}: {} orders cancelled", session, symbol,
+                                    ((MassCancelled) batch.events().getFirst()).cancelledOrders());
+                        } else {
+                            LOG.error("Cancel on disconnect of {} in {} failed: its orders there may still rest",
+                                    session, symbol, unwrap(failure));
+                        }
+                    });
+        }
+    }
+
+    /** Whether a session's orders are due to be cancelled when its grace period ends (RK-016). */
+    boolean isCancelOnDisconnectPending(SessionID session) {
+        return disconnects.isPending(session);
+    }
+
+    /** The gateway is stopping: the logouts that follow cancel nothing, and pending cancels are dropped (RK-016). */
+    void close() {
+        disconnects.close();
     }
 
     /** From now on, a Logon's connection must present a certificate naming its CompID (AC-013). */
@@ -667,8 +719,8 @@ final class FixApplication implements Application, EventListener {
                         report(ExecutionReports.expired(cancelled, e.sequence(), time), cancelled.session);
                     } else if (cancelled != null) {
                         cancelled.cancel();
-                        report(ExecutionReports.cancelled(cancelled, e.sequence(), time, e.reason().name()),
-                                cancelled.session);
+                        String text = context instanceof DisconnectContext ? CANCEL_ON_DISCONNECT : e.reason().name();
+                        report(ExecutionReports.cancelled(cancelled, e.sequence(), time, text), cancelled.session);
                     }
                 }
                 case OrderReplaced e -> {
@@ -906,6 +958,7 @@ final class FixApplication implements Application, EventListener {
             return;
         }
         LOG.info("FIX session logged on: {}", session);
+        disconnects.loggedOn(session);                                 // RK-016: back within its grace period
         loggedOn.add(session);
         for (InstrumentConfig instrument : service.instruments()) {      // FS-002
             sendStatus(instrument.symbol(), session, null);
@@ -915,7 +968,11 @@ final class FixApplication implements Application, EventListener {
     @Override
     public void onLogout(SessionID session) {
         LOG.info("FIX session logged out: {}", session);
-        loggedOn.remove(session);
+        // RK-016: a session that was logged on, and not logged out by its kill switch (RK-015); the gateway stopping
+        // closed the guard first
+        if (loggedOn.remove(session) && !suspended.contains(session)) {
+            disconnects.loggedOut(session);
+        }
         announced.keySet().removeIf(audience -> audience.session().equals(session));
     }
 

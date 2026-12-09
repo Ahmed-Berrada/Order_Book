@@ -137,6 +137,25 @@ class LobPropertiesTest {
     }
 
     @Test
+    @io.github.ahmedberrada.lob.core.Rulebook("RK-016")
+    void readsCancelOnDisconnectPerSessionWithAGraceOfFiveSecondsByDefault() {
+        runner.withPropertyValues(VALID).withPropertyValues("lob.fix.cancel-on-disconnect.ALPHA_T7.scope=trader",
+                "lob.fix.cancel-on-disconnect.ALPHA.scope=MEMBER", "lob.fix.cancel-on-disconnect.ALPHA.grace=0s")
+                .run(context -> {
+                    var sessions = context.getBean(LobProperties.class).fix().cancelOnDisconnects();
+                    var scope = io.github.ahmedberrada.lob.fix.FixGatewayConfig.CancelOnDisconnect.Scope.class;
+                    assertThat(sessions).containsOnlyKeys("ALPHA_T7", "ALPHA");
+                    assertThat(sessions.get("ALPHA_T7").scope()).isEqualTo(Enum.valueOf(scope, "TRADER"));
+                    assertThat(sessions.get("ALPHA_T7").grace()).isEqualTo(java.time.Duration.ofSeconds(5));
+                    assertThat(sessions.get("ALPHA").grace()).isZero();
+                });
+        runner.withPropertyValues(VALID).run(context ->
+                assertThat(context.getBean(LobProperties.class).fix().cancelOnDisconnect()).as("off by default").isEmpty());
+        runner.withPropertyValues(VALID).withPropertyValues("lob.fix.cancel-on-disconnect.ALPHA.grace=1s")
+                .run(context -> assertThat(context).as("a scope is required").hasFailed());
+    }
+
+    @Test
     void readsTheTickRegimeAndTheVolatilityBand() {
         runner.withPropertyValues(with(
                 "lob.data-directory=target/test-venue-regime", "lob.instruments[0].tick-regime[0].from-price=0.01",

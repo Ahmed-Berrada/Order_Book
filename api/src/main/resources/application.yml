@@ -47,6 +47,12 @@ lob:
     drop-copy-sessions: [RISK]
     # What happens when a member's order meets its own resting order (docs/rulebook/self-trade-prevention.md)
     self-trade-mode: CANCEL_NEWEST
+    # Cancel on disconnect (RK-016), off unless listed: a session that disconnects and does not log on again within
+    # its grace period has its orders cancelled in every instrument. The scope must be the session's own: TRADER for a
+    # trader's session (its trader's orders), MEMBER for a member's own session (all the member's, its traders' too).
+    # cancel-on-disconnect:
+    #   MEMBER1_T7: {scope: TRADER, grace: 5s}
+    #   MEMBER1: {scope: MEMBER, grace: 0s}
   # Binary market data (docs/interfaces/market-data-binary.md): UDP stream + TCP recovery service.
   binary-feed:
     enabled: true

@@ -546,6 +546,8 @@ public record LobProperties(
      * @param storeDirectory sequence numbers and sent messages; defaults to {@code <data-directory>/fix}
      * @param selfTradeMode  what happens when a member's order meets its own resting order; every member
      *                       session is its own self-trade prevention group (SP-001)
+     * @param cancelOnDisconnect by CompID, the member sessions whose party's orders are cancelled when they disconnect
+     *                       and do not log on again within a grace period (RK-016); the others' orders stay
      */
     public record FixProperties(
             @DefaultValue("false") boolean enabled,
@@ -557,7 +559,31 @@ public record LobProperties(
             Path storeDirectory,
             @DefaultValue("CANCEL_NEWEST") SelfTradeMode selfTradeMode,
             @DefaultValue java.util.Map<String, String> passwords,
-            @DefaultValue @Valid FixTlsProperties tls) {
+            @DefaultValue @Valid FixTlsProperties tls,
+            @DefaultValue java.util.Map<String, @Valid CancelOnDisconnectProperties> cancelOnDisconnect) {
+
+        /** The gateway's settings of cancel on disconnect, by CompID (RK-016). */
+        java.util.Map<String, io.github.ahmedberrada.lob.fix.FixGatewayConfig.CancelOnDisconnect> cancelOnDisconnects() {
+            java.util.Map<String, io.github.ahmedberrada.lob.fix.FixGatewayConfig.CancelOnDisconnect> sessions =
+                    new java.util.HashMap<>();
+            cancelOnDisconnect.forEach((compId, session) -> sessions.put(compId,
+                    new io.github.ahmedberrada.lob.fix.FixGatewayConfig.CancelOnDisconnect(session.scope(),
+                            session.grace())));
+            return sessions;
+        }
+    }
+
+    /**
+     * Cancel on disconnect for one FIX session (RK-016).
+     *
+     * @param scope what its disconnection cancels, which must be what the session acts for: {@code TRADER} for a
+     *              trader's session, its trader's orders; {@code MEMBER} for a member's own session, all the member's
+     *              orders, its traders' and those entered over REST included. Any other scope stops the venue
+     * @param grace how long it may stay disconnected before they are cancelled; {@code 0s}, at once
+     */
+    public record CancelOnDisconnectProperties(
+            @NotNull io.github.ahmedberrada.lob.fix.FixGatewayConfig.CancelOnDisconnect.Scope scope,
+            @DefaultValue("5s") @NotNull Duration grace) {
     }
 
     /**

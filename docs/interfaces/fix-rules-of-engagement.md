@@ -15,6 +15,7 @@ specified in the [rulebook](../rulebook/); this document only covers the protoco
 | Resend | Standard `ResendRequest` / `SequenceReset`. Messages sent while a member is disconnected (for example fills of its resting orders) are delivered by resend after it logs on again |
 | Authentication | The Logon must carry a `Password` (tag 554) matching the hash configured for the session's CompID (`lob.fix.passwords`, AC-007); otherwise the Logon is rejected and the connection closed. After 5 failed Logons in a row for a CompID from one address, its Logons from that address are rejected for a minute whatever the password (AC-009); both numbers are the venue's defaults. The acceptor listens on `127.0.0.1` unless `lob.fix.bind-address` opens it, and then only over TLS 1.2 or 1.3 (`lob.fix.tls.*`, AC-010); with `lob.fix.tls.need-client-auth`, the connection must also present a certificate from a CA in the venue's trust store (mutual TLS, AC-011), whose one common name (`CN`) is the session's CompID (AC-013, unless `lob.fix.tls.bind-certificate-to-comp-id=false`) |
 | Session kill switch | The operator may suspend a session (RK-015): it is sent a `Logout` with `Text=SESSION_SUSPENDED` and disconnected, and its Logons are rejected until it is resumed. A trader's session also suspends its trader, whose open orders are cancelled (`Text=KILL_SWITCH`, delivered by resend at the next logon); the member's own session cancels nothing |
+| Cancel on disconnect | Off unless configured for the session (RK-016, `lob.fix.cancel-on-disconnect`). A session configured for it that is logged out, by its Logout, a dropped connection or a heartbeat timeout (no message for 2.4 heartbeat intervals), and does not log on again within its grace period (`5s` by default, `0s` at once) has its party's open orders and parked stops cancelled in every instrument: a trader's session its trader's (scope `TRADER`), the member's own session all its member's, its traders' and REST orders included (scope `MEMBER`). Each order is reported `150=4` with `Text=CANCEL_ON_DISCONNECT`, delivered by resend at the next logon. Logging on within the grace period cancels nothing. The session kill switch and the venue stopping log a session out without cancelling on disconnect |
 | Validation | Messages are checked against the FIX 4.4 data dictionary; a malformed message gets a session `Reject` (`35=3`). A field the venue requires but FIX 4.4 makes optional, such as `OrderQty`, gets a `BusinessMessageReject` with reason `5`, naming the field in `Text` |
 
 Unsupported application messages get a `BusinessMessageReject` (`35=j`).
@@ -237,6 +238,9 @@ answered with a `BusinessMessageReject`, reason `6` (Not authorized) (DC-002).
   the member's REST orders. The block is held in memory: a venue restart lifts it.
 - One session per trader, and per member for the member itself: two CompIDs for the same trader stop the venue
   from starting.
+- Cancel on disconnect (RK-016) is journaled as a mass cancel of the session's member and trader (`MASS_CANCEL` in the
+  journal and on the feeds); only the FIX reports say `CANCEL_ON_DISCONNECT`. Its grace period is timed in memory: a
+  session still in its grace period when the venue stops, or one that never logs on after a restart, cancels nothing.
 
 ## Members and limits
 
