@@ -206,6 +206,7 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.PUT, "/api/v1/instruments/*/orders/*").hasRole("MEMBER")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/instruments/*/orders/*").hasRole("MEMBER")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/instruments/*/orders").hasRole("MEMBER")
+                        // an order's status is answered for its owner only, as unknown to others (AC-017)
                         .requestMatchers(HttpMethod.GET, "/**").hasRole("READ")
                         .anyRequest().denyAll())
                 .build();

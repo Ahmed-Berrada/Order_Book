@@ -41,6 +41,19 @@ public final class OrderBook {
         return bestPrice(asks);
     }
 
+    /**
+     * Best bid as the market may see it: the highest price holding an order that is not hidden under the
+     * large-in-scale waiver (PW-006), the first level of {@link #displayedDepth(Side)}.
+     */
+    public OptionalLong displayedBestBid() {
+        return displayedBestPrice(bids);
+    }
+
+    /** Best ask as the market may see it, like {@link #displayedBestBid()}. */
+    public OptionalLong displayedBestAsk() {
+        return displayedBestPrice(asks);
+    }
+
     /** Levels of one side, best price first. */
     public List<Level> depth(Side side) {
         List<Level> levels = new ArrayList<>();
@@ -303,5 +316,14 @@ public final class OrderBook {
 
     private static OptionalLong bestPrice(NavigableMap<Long, PriceLevel> side) {
         return side.isEmpty() ? OptionalLong.empty() : OptionalLong.of(side.firstKey());
+    }
+
+    private static OptionalLong displayedBestPrice(NavigableMap<Long, PriceLevel> side) {
+        for (PriceLevel level : side.values()) {
+            if (level.displayedOrderCount() > 0) {
+                return OptionalLong.of(level.priceTicks());
+            }
+        }
+        return OptionalLong.empty();
     }
 }

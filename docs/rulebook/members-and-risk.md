@@ -107,6 +107,9 @@ prices when it is checked, would take the member over its limit:
 - a market order counts at the best opposite price or the last trade price, whichever is higher, or before either
   at the instrument's maximum price.
 
+The best bid and the best ask are those the market sees: orders hidden under the large-in-scale waiver are left out
+(PW-006), so that whether an order is refused never tells a member that a hidden order rests at a better price.
+
 Cancels and mass cancels are never refused.
 
 Each instrument reports, on its own thread after every command, what each limited member has at stake there; an
@@ -121,6 +124,8 @@ which only orders that fit again are accepted, when prices move after the check:
 - a market order sweeping past the best price;
 - a stop released at worse prices than its own;
 - a call auction uncrossing at a price no order named;
+- a sell, market or limit, or a replace, trading with a hidden bid above the displayed best bid at which it was
+  reckoned, its position then counting at that higher trade price;
 - any trade, the member's own included, moving the last trade price at which its position counts.
 
 Nothing already in the market is cancelled. Buys and sells count alike, including an order that would close a

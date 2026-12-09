@@ -4,6 +4,7 @@ import io.github.ahmedberrada.lob.core.Command;
 import io.github.ahmedberrada.lob.core.OrderBook;
 import io.github.ahmedberrada.lob.core.ReplaceOrder;
 import io.github.ahmedberrada.lob.core.Side;
+import io.github.ahmedberrada.lob.core.TradingPhase;
 import io.github.ahmedberrada.lob.journal.EventBatch;
 import io.github.ahmedberrada.lob.journal.JournaledEngine;
 import io.github.ahmedberrada.lob.service.RequestRefusedException.Reason;
@@ -221,12 +222,17 @@ final class SymbolWorker implements AutoCloseable {
      * unknown (MB-003, MB-007), so that a refusal never tells a member that someone else's order is hidden.
      */
     private boolean stillLargeInScale(ReplaceOrder replace, long memberId, long traderId) {
-        if (config == null || !engine.book().isHidden(replace.orderId())) {
+        if (config == null || !engine.book().isHidden(replace.orderId())
+                || engine.phase() == TradingPhase.CLOSED) {      // the engine's NOT_ALLOWED_IN_PHASE comes first
             return true;
         }
         long owner = memberId == 0 ? 0 : engine.book().traderOf(memberId, replace.orderId());
         boolean owned = memberId == 0 || (owner >= 0 && (traderId == 0 || owner == traderId));
-        return !owned || config.isLargeInScale(replace.priceTicks(), replace.quantity());
+        // A quantity or price that is not positive: the engine's INVALID_QUANTITY or INVALID_PRICE, as for an entry.
+        // A suspended member or trader has no resting order (RK-004, RK-012): the engine answers its replace
+        // UNKNOWN_ORDER, never this check.
+        return !owned || replace.quantity() <= 0 || replace.priceTicks() <= 0
+                || config.isLargeInScale(replace.priceTicks(), replace.quantity());
     }
 
     /** Stops the instrument (OE-006) and says why in the log, once: the runbook starts from that line. */
@@ -263,6 +269,23 @@ final class SymbolWorker implements AutoCloseable {
     /** Remaining quantity of a resting order, 0 if it is not resting. */
     CompletableFuture<Long> restingQuantity(long orderId) {
         return enqueue(() -> engine.book().restingQuantity(orderId));
+    }
+
+    /**
+     * Remaining quantity of a resting order if it belongs to the member and, for a trader other than 0, to the trader;
+     * 0 otherwise, as for an order not resting (AC-017). Member 0 sees every order, a negative member none.
+     */
+    CompletableFuture<Long> restingQuantity(long orderId, long memberId, long traderId) {
+        return enqueue(() -> {
+            OrderBook book = engine.book();
+            if (memberId != 0) {
+                long owner = memberId < 0 ? -1 : book.traderOf(memberId, orderId);
+                if (owner < 0 || (traderId != 0 && owner != traderId)) {
+                    return 0L;
+                }
+            }
+            return book.restingQuantity(orderId);
+        });
     }
 
     /** Commands waiting for the instrument's thread (for metrics). */
