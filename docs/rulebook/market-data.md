@@ -8,7 +8,8 @@ other chapters, each rule ID is cited by at least one test through `@Rulebook("M
 ## Content
 
 **MD-001: Anonymous level-2 book.** The feed shows, per price level and side, the total resting
-quantity and the number of orders. It never shows order IDs, members or client order IDs.
+quantity and the number of orders. It never shows order IDs, members or client order IDs. The quantity is what is
+shown: an iceberg's peak (IC-002); an order hidden under the large-in-scale waiver is not in the feed at all (PW-006).
 
 **MD-002: Every trade is published.** Each execution is published with its price, quantity and the
 aggressor's side, in execution order, in the same message as the book change it caused, unless its publication
