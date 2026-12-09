@@ -25,7 +25,8 @@ import java.util.TreeSet;
 /**
  * One instrument's book as the market sees it, rebuilt from events alone (ADR-0007 §1). It keeps the
  * resting orders it has seen, to apply fills and cancels to the right level, and aggregates them into
- * levels. Not thread-safe: {@link MarketDataPublisher} serialises access.
+ * levels. An order hidden under the large-in-scale waiver, which rests showing nothing, is kept apart: it is in no
+ * level, and what happens to it changes none (PW-006). Not thread-safe: {@link MarketDataPublisher} serialises access.
  */
 final class BookImage {
 
@@ -36,12 +37,15 @@ final class BookImage {
     private static final class Order {
         final Side side;
         final long priceTicks;
+        /** Rests showing nothing, ever: no order that shows something rests with nothing shown (PW-001). */
+        final boolean hidden;
         long visible;
 
         Order(Side side, long priceTicks, long visible) {
             this.side = side;
             this.priceTicks = priceTicks;
             this.visible = visible;
+            this.hidden = visible == 0;
         }
     }
 
@@ -95,8 +99,9 @@ final class BookImage {
         for (Event event : batch.events()) {
             switch (event) {
                 case OrderRested e -> {
-                    add(e.orderId(), e.side(), e.priceTicks(), e.displayedQuantity());
-                    changed(e.side(), changedBids, changedAsks).add(e.priceTicks());
+                    if (add(e.orderId(), e.side(), e.priceTicks(), e.displayedQuantity())) {
+                        changed(e.side(), changedBids, changedAsks).add(e.priceTicks());
+                    }
                 }
                 case TradeExecuted e -> {
                     // a large-in-scale trade waits for its time (TT-006)
@@ -105,11 +110,13 @@ final class BookImage {
                     }
                     Order maker = orders.get(e.makerOrderId());
                     // an emptied iceberg peak stays until the OrderReplenished that follows (IC-006)
-                    show(e.makerOrderId(), maker, maker.visible - e.quantity(), e.makerRemainingQuantity() == 0);
-                    changed(maker.side, changedBids, changedAsks).add(maker.priceTicks);
+                    if (show(e.makerOrderId(), maker, maker.visible - e.quantity(), e.makerRemainingQuantity() == 0)) {
+                        changed(maker.side, changedBids, changedAsks).add(maker.priceTicks);
+                    }
                     Order taker = orders.get(e.takerOrderId());
-                    if (taker != null) {                     // an auction trade: both orders were resting (AU-002)
-                        show(e.takerOrderId(), taker, taker.visible - e.quantity(), e.takerRemainingQuantity() == 0);
+                    // an auction trade: both orders were resting (AU-002)
+                    if (taker != null && show(e.takerOrderId(), taker, taker.visible - e.quantity(),
+                            e.takerRemainingQuantity() == 0)) {
                         changed(taker.side, changedBids, changedAsks).add(taker.priceTicks);
                     }
                 }
@@ -119,8 +126,8 @@ final class BookImage {
                 }
                 case OrderCancelled e -> {
                     Order cancelled = orders.get(e.orderId());
-                    if (cancelled != null) {                 // a market order's remainder never rested
-                        show(e.orderId(), cancelled, 0, true);
+                    // a market order's remainder never rested
+                    if (cancelled != null && show(e.orderId(), cancelled, 0, true)) {
                         changed(cancelled.side, changedBids, changedAsks).add(cancelled.priceTicks);
                     }
                 }
@@ -129,8 +136,8 @@ final class BookImage {
                     // priority kept: the order shrinks in place, hidden quantity first (IC-005); otherwise
                     // it leaves the book and an OrderRested re-enters what remains after its trades (OT-008)
                     long visible = e.priorityKept() ? Math.min(replaced.visible, e.quantity()) : 0;
-                    if (visible != replaced.visible) {
-                        show(e.orderId(), replaced, visible, !e.priorityKept());
+                    if ((visible != replaced.visible || replaced.hidden)
+                            && show(e.orderId(), replaced, visible, !e.priorityKept())) {
                         changed(replaced.side, changedBids, changedAsks).add(replaced.priceTicks);
                     }
                 }
@@ -161,15 +168,30 @@ final class BookImage {
         return commandSequence;
     }
 
-    private void add(long orderId, Side side, long priceTicks, long visible) {
-        orders.put(orderId, new Order(side, priceTicks, visible));
+    /** Adds a resting order; returns whether the market sees it, which it never does a hidden order (PW-006). */
+    private boolean add(long orderId, Side side, long priceTicks, long visible) {
+        Order order = new Order(side, priceTicks, visible);
+        orders.put(orderId, order);
+        if (order.hidden) {
+            return false;
+        }
         Level level = book(side).computeIfAbsent(priceTicks, p -> new Level());
         level.quantity += visible;
         level.orders++;
+        return true;
     }
 
-    /** Sets an order's visible quantity, and removes it from the book if it has left. */
-    private void show(long orderId, Order order, long visible, boolean leaves) {
+    /**
+     * Sets an order's visible quantity, and removes it from the book if it has left; returns whether the market saw a
+     * change, which it never does of a hidden order (PW-006).
+     */
+    private boolean show(long orderId, Order order, long visible, boolean leaves) {
+        if (order.hidden) {
+            if (leaves) {
+                orders.remove(orderId);
+            }
+            return false;
+        }
         NavigableMap<Long, Level> side = book(order.side);
         Level level = side.get(order.priceTicks);
         level.quantity += visible - order.visible;
@@ -181,6 +203,7 @@ final class BookImage {
         if (level.orders == 0) {
             side.remove(order.priceTicks);
         }
+        return true;
     }
 
     private NavigableMap<Long, Level> book(Side side) {

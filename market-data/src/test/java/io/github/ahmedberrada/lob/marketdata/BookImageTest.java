@@ -66,9 +66,13 @@ class BookImageTest {
         Arbitrary<Command> replace = Combinators.combine(Arbitraries.longs().between(1, 120),
                 Arbitraries.longs().between(95, 105), Arbitraries.longs().between(1, 20)).as(ReplaceOrder::new);
         Arbitrary<Command> phase = Arbitraries.of(TradingPhase.class).map(SetPhase::new);
+        // hidden orders of the large-in-scale waiver, in a group now and then (PW-001)
+        Arbitrary<Command> hidden = Combinators.combine(side, Arbitraries.longs().between(95, 105),
+                Arbitraries.longs().between(1, 40), Arbitraries.of(TimeInForce.GTC, TimeInForce.DAY), stp)
+                .as((s, p, q, t, st) -> new LimitOrder(s, p, q, t, false, 0, st, true));
         return Arbitraries.frequencyOf(Tuple.of(6, limit), Tuple.of(2, market), Tuple.of(3, cancel), Tuple.of(1, invalid),
                         Tuple.of(2, ioc), Tuple.of(3, replace), Tuple.of(3, iceberg), Tuple.of(3, stop),
-                        Tuple.of(2, phase))
+                        Tuple.of(2, phase), Tuple.of(3, hidden))
                 .list().ofMaxSize(120);
     }
 
@@ -78,7 +82,7 @@ class BookImageTest {
     }
 
     @Property(tries = 300)
-    @Rulebook({"MD-002", "MD-003", "MD-004", "MD-005", "MD-006", "MD-007", "OT-008", "IC-002", "IC-006", "ST-003", "SP-003", "AU-002", "TP-008", "VI-003", "DY-002"})
+    @Rulebook({"MD-002", "MD-003", "MD-004", "MD-005", "MD-006", "MD-007", "OT-008", "IC-002", "IC-006", "ST-003", "SP-003", "AU-002", "TP-008", "VI-003", "DY-002", "PW-006", "PW-007"})
     void imageAndSubscribersMatchTheEngineAfterEveryCommand(@ForAll("commands") List<Command> commands,
             @ForAll @IntRange(max = 120) int history, @ForAll @IntRange(max = 120) int subscribeAt) {
         MatchingEngine engine = new MatchingEngine(INSTRUMENT);
@@ -183,5 +187,49 @@ class BookImageTest {
         assertThat(cancel.bestBid()).isNull();
         assertThat(image.snapshot().feedSequence()).isEqualTo(5);
         assertThat(image.commandSequence()).isEqualTo(7);
+    }
+
+    @Test
+    @Rulebook({"PW-006", "PW-007"})
+    void aHiddenOrderPublishesNothingButItsTrades() {
+        MatchingEngine engine = new MatchingEngine(INSTRUMENT);
+        engine.process(new LimitOrder(Side.SELL, 100, 3));                                 // order 1, before the image
+        engine.process(LimitOrder.hidden(Side.SELL, 100, 50, TimeInForce.GTC));            // order 2
+        BookImage image = new BookImage("MD", new InstrumentState(2, engine.snapshot()));
+        assertThat(image.snapshot().asks()).as("a reconnecting subscriber's image").containsExactly(
+                new BookLevel(100, 3, 1));
+        long[] sequence = {2};
+        java.util.function.Function<Command, Optional<Update>> run =
+                c -> image.apply(new EventBatch(++sequence[0], 0, engine.process(c)));
+
+        assertThat(run.apply(LimitOrder.hidden(Side.BUY, 99, 40, TimeInForce.GTC))).as("entered").isEmpty();
+        assertThat(run.apply(LimitOrder.hidden(Side.SELL, 104, 40, TimeInForce.DAY))).as("alone at a price").isEmpty();
+        assertThat(run.apply(new ReplaceOrder(3, 98, 45))).as("replaced, priority lost").isEmpty();
+        assertThat(run.apply(new ReplaceOrder(3, 98, 44))).as("replaced, priority kept").isEmpty();
+        assertThat(run.apply(new CancelOrder(4))).as("cancelled").isEmpty();
+
+        // a sweep: the shown order's level changes, the hidden order's trade is a trade and nothing more
+        Update sweep = run.apply(new MarketOrder(Side.BUY, 10)).orElseThrow();
+        assertThat(sweep.trades()).containsExactly(new Trade(100, 3, Side.BUY), new Trade(100, 7, Side.BUY));
+        assertThat(sweep.asks()).containsExactly(new BookLevel(100, 0, 0));
+        assertThat(sweep.bestAsk()).isNull();
+        Update hit = run.apply(new LimitOrder(Side.SELL, 98, 4, TimeInForce.IOC, false)).orElseThrow();
+        assertThat(hit.trades()).containsExactly(new Trade(98, 4, Side.SELL));
+        assertThat(hit.bids()).isEmpty();
+        assertThat(hit.asks()).isEmpty();
+        assertThat(hit.bestBid()).isNull();
+
+        // a call phase shows icebergs in full, never a hidden order; the uncross trades it
+        assertThat(run.apply(new SetPhase(TradingPhase.CALL))).isEmpty();
+        Update shown = run.apply(new LimitOrder(Side.SELL, 97, 5)).orElseThrow();
+        assertThat(shown.asks()).containsExactly(new BookLevel(97, 5, 1));
+        Update uncross = run.apply(new SetPhase(TradingPhase.CONTINUOUS)).orElseThrow();
+        assertThat(uncross.trades()).containsExactly(new Trade(98, 5, Side.SELL));
+        assertThat(uncross.asks()).containsExactly(new BookLevel(97, 0, 0));
+        assertThat(uncross.bids()).isEmpty();
+        assertThat(image.snapshot().bids()).isEmpty();
+        assertThat(image.snapshot().asks()).isEmpty();
+        assertThat(engine.book().restingQuantity(3)).isEqualTo(35);
+        assertThat(engine.book().restingQuantity(2)).isEqualTo(43);
     }
 }
