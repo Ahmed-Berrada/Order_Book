@@ -50,11 +50,16 @@ public final class OrderBook {
         return Collections.unmodifiableList(levels);
     }
 
-    /** Levels of one side as the market may see them: peaks only, hidden quantity excluded (IC-002). */
+    /**
+     * Levels of one side as the market may see them: peaks only, hidden quantity excluded (IC-002), and the hidden
+     * orders of the large-in-scale waiver left out altogether, a price holding only such orders included (PW-006).
+     */
     public List<Level> displayedDepth(Side side) {
         List<Level> levels = new ArrayList<>();
         for (PriceLevel level : levels(side).values()) {
-            levels.add(new Level(level.priceTicks(), level.displayedQuantity(), level.orderCount()));
+            if (level.displayedOrderCount() > 0) {
+                levels.add(new Level(level.priceTicks(), level.displayedQuantity(), level.displayedOrderCount()));
+            }
         }
         return Collections.unmodifiableList(levels);
     }
@@ -68,6 +73,12 @@ public final class OrderBook {
     public long restingQuantity(long orderId) {
         Order order = ordersById.get(orderId);
         return order == null ? 0 : order.remainingQuantity;
+    }
+
+    /** Whether a resting order rests hidden under the large-in-scale waiver (PW-001); false if it is not resting. */
+    public boolean isHidden(long orderId) {
+        Order order = ordersById.get(orderId);
+        return order != null && order.hidden;
     }
 
     /**

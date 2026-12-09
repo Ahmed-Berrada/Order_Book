@@ -107,7 +107,7 @@ public final class MatchingEngine {
             }
             Order restored = new Order(order.orderId(), order.side(), order.priceTicks(), order.remainingQuantity(),
                     order.postOnly(), order.displayQuantity(), order.selfTrade(), order.day(), order.memberId(),
-                    order.traderId());
+                    order.traderId(), order.hidden());
             restored.displayed = order.displayedQuantity();
             engine.book.rest(restored);
         }
@@ -172,8 +172,14 @@ public final class MatchingEngine {
         return memberId >= 0 && traderId >= 0 && (memberId != 0 || traderId == 0);
     }
 
-    /** A fully visible order shows everything; an iceberg a peak between 1 and its display size. */
+    /**
+     * A fully visible order shows everything; an iceberg a peak between 1 and its display size; a hidden order, which
+     * has no display size, nothing, in every phase (PW-001, PW-007).
+     */
     private static boolean hasValidPeak(RestingOrder order, boolean call) {
+        if (order.hidden()) {
+            return order.displayQuantity() == 0;
+        }
         if (call) {
             return order.displayedQuantity() == order.remainingQuantity();   // shown in full (TP-008)
         }
@@ -391,8 +397,9 @@ public final class MatchingEngine {
             reason = RejectReason.POST_ONLY_WOULD_TRADE;
         }
         if (reason == null && (order.displayQuantity() < 0 || order.displayQuantity() > order.quantity()
-                || (order.displayQuantity() != 0 && !order.timeInForce().rests()))) {
-            reason = RejectReason.INVALID_DISPLAY_QUANTITY;
+                || (order.displayQuantity() != 0 && !order.timeInForce().rests())
+                || (order.hidden() && (order.displayQuantity() != 0 || !order.timeInForce().rests())))) {
+            reason = RejectReason.INVALID_DISPLAY_QUANTITY;                                 // IC-001, PW-001
         }
         if (reason == null && order.selfTrade().group() < 0) {
             reason = RejectReason.INVALID_SELF_TRADE_GROUP;
@@ -409,7 +416,8 @@ public final class MatchingEngine {
         if (phase == TradingPhase.CALL) {
             long display = order.displayQuantity() == order.quantity() ? 0 : order.displayQuantity();
             enterCall(new Order(orderId, order.side(), order.priceTicks(), order.quantity(), false, display,
-                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember, currentTrader), events);
+                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember, currentTrader,
+                    order.hidden()), events);
             return;
         }
 
@@ -432,7 +440,8 @@ public final class MatchingEngine {
             // a display quantity equal to the quantity means fully visible (IC-001)
             long display = order.displayQuantity() == order.quantity() ? 0 : order.displayQuantity();
             Order rested = new Order(orderId, order.side(), order.priceTicks(), remaining, order.postOnly(), display,
-                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember, currentTrader);
+                    order.selfTrade(), order.timeInForce() == TimeInForce.DAY, currentMember, currentTrader,
+                    order.hidden());
             if (breached) {
                 enterCall(rested, events);                                       // VI-003
             } else {
@@ -542,7 +551,8 @@ public final class MatchingEngine {
         book.remove(order.orderId);
         if (phase == TradingPhase.CALL) {                       // TP-006
             enterCall(new Order(order.orderId, order.side, replace.priceTicks(), replace.quantity(), order.postOnly,
-                    order.displayQuantity, order.selfTrade, order.day, order.memberId, order.traderId), events);
+                    order.displayQuantity, order.selfTrade, order.day, order.memberId, order.traderId, order.hidden),
+                    events);
             return;
         }
         long remaining = match(order.orderId, order.memberId, order.traderId, order.side, replace.priceTicks(),
@@ -551,7 +561,7 @@ public final class MatchingEngine {
             cancelForSelfTrade(order.orderId, remaining, events);
         } else if (remaining > 0) {
             Order rested = new Order(order.orderId, order.side, replace.priceTicks(), remaining, order.postOnly,
-                    order.displayQuantity, order.selfTrade, order.day, order.memberId, order.traderId);
+                    order.displayQuantity, order.selfTrade, order.day, order.memberId, order.traderId, order.hidden);
             if (breached) {
                 enterCall(rested, events);                                       // VI-003
             } else {
@@ -602,7 +612,7 @@ public final class MatchingEngine {
 
     /**
      * An order entering a call phase: self-trade prevention against the orders it crosses (AU-004),
-     * then it rests, shown in full, without matching (TP-005, TP-008).
+     * then it rests, shown in full, without matching (TP-005, TP-008); a hidden order stays hidden (PW-007).
      */
     private void enterCall(Order order, List<Event> events) {
         List<Order> conflicts = book.crossingGroup(order.side, order.priceTicks, order.selfTrade);
@@ -619,7 +629,7 @@ public final class MatchingEngine {
                 return;
             }
         }
-        order.displayed = order.remainingQuantity;
+        order.displayed = order.hidden ? 0 : order.remainingQuantity;
         rest(order, events);
     }
 
@@ -1000,7 +1010,8 @@ public final class MatchingEngine {
                 interruptionPending = true;
                 break;
             }
-            long fill = Math.min(remaining, maker.displayed);           // never into hidden quantity (IC-003)
+            // never into an iceberg's hidden quantity (IC-003); a hidden order trades whole (PW-005)
+            long fill = Math.min(remaining, maker.executable());
             remaining -= fill;
             boolean replenished = book.fillFirst(level, fill);
             lastTradePrice = level.priceTicks();
