@@ -32,6 +32,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import quickfix.Message;
+import quickfix.Session;
+import quickfix.SessionID;
 import quickfix.field.ClOrdID;
 import quickfix.field.EncryptMethod;
 import quickfix.field.ExecType;
@@ -237,6 +239,27 @@ class CancelOnDisconnectFixTest {
     }
 
     @Test
+    @Rulebook({"RK-016", "RK-015"})
+    void aSessionResumedBeforeItsKillSwitchLogoutCompletesCancelsNothingButItsNextDisconnectionDoes()
+            throws Exception {
+        restingOrderOfTrader9();
+        try (Socket socket = rawLogon(30, 1)) {                    // never answers the venue's Logout
+            gateway.suspend("RAW");
+            awaitReceived(socket, "\u000135=5\u0001");
+            gateway.resume("RAW");                                 // the operator undoes the kill switch at once
+        }                                                          // and only now is the logout complete
+        await(() -> !Session.lookupSession(new SessionID(FixGateway.BEGIN_STRING, "LOB", "RAW")).isLoggedOn(),
+                "the session to be logged out");
+        Thread.sleep(200);
+        assertThat(bids("AAPL")).as("RK-015: the venue's logout is no disconnection").isEqualTo(1);
+
+        try (Socket socket = rawLogon(30, 2)) {
+            assertThat(bids("AAPL")).isEqualTo(1);
+        }                                                          // a genuine disconnection, once back
+        await(() -> bids("AAPL") == 0, "trader 9's order to be cancelled");
+    }
+
+    @Test
     @Rulebook("RK-016")
     void aConnectionDroppedWithoutALogoutCancelsToo() throws Exception {
         restingOrderOfTrader9();
@@ -298,24 +321,33 @@ class CancelOnDisconnectFixTest {
 
     /** Logs RAW on over a bare socket, as an engine that may then go silent or drop the connection. */
     private Socket rawLogon(int heartbeatSeconds) throws IOException, InterruptedException {
+        return rawLogon(heartbeatSeconds, 1);
+    }
+
+    private Socket rawLogon(int heartbeatSeconds, int seqNum) throws IOException, InterruptedException {
         Logon logon = new Logon(new EncryptMethod(EncryptMethod.NONE_OTHER), new HeartBtInt(heartbeatSeconds));
         logon.getHeader().setString(SenderCompID.FIELD, "RAW");
         logon.getHeader().setString(TargetCompID.FIELD, "LOB");
-        logon.getHeader().setInt(MsgSeqNum.FIELD, 1);
+        logon.getHeader().setInt(MsgSeqNum.FIELD, seqNum);
         logon.getHeader().setUtcTimeStamp(SendingTime.FIELD, LocalDateTime.now(ZoneOffset.UTC));
         Socket socket = new Socket("127.0.0.1", port);
         socket.getOutputStream().write(logon.toString().getBytes(StandardCharsets.US_ASCII));
         socket.getOutputStream().flush();
         socket.setSoTimeout(5_000);
+        awaitReceived(socket, "\u000135=A\u0001");
+        return socket;
+    }
+
+    /** Reads from a bare socket until the venue has sent {@code expected}. */
+    private static void awaitReceived(Socket socket, String expected) throws IOException {
         InputStream in = socket.getInputStream();
         StringBuilder received = new StringBuilder();
-        while (!received.toString().contains("\u000135=A\u0001")) {
+        while (!received.toString().contains(expected)) {
             int b = in.read();
             if (b < 0) {
                 throw new AssertionError("the venue closed the connection: " + received);
             }
             received.append((char) b);
         }
-        return socket;
     }
 }

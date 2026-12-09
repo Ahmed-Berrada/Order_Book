@@ -118,9 +118,8 @@ session's switch, which cancels nothing, leaves open anyway.
 ### 11. Cancel on disconnect, a mass cancel of the session's principal after a grace period (amended 2026-12-09)
 
 Venues commonly cancel a member's orders when its session is lost, at its request, so that a crashed engine or a
-broken line does not leave orders working that nobody watches. A session configured for it (RK-016) that goes from logged on to logged out, of
-its own accord, by a dropped connection or a heartbeat timeout (QuickFIX/J's `onLogout` in every case), arms a timer
-for its grace period; a Logon before it ends disarms it, and its end submits `MassCancel` for the session's member and
+broken line does not leave orders working that nobody watches. A session configured for it (RK-016) that goes from
+logged on to logged out (QuickFIX/J's `onLogout`), for any reason but the two below, arms a timer for its grace period; a Logon before it ends disarms it, and its end submits `MassCancel` for the session's member and
 trader to every instrument, as the member's own `35=q` would. A session has at most one timer, and whichever of the
 timer and the next Logon takes it first wins, so a session back on is never cancelled for its earlier disconnection.
 The timers run on a scheduler of the gateway's own, which tests replace with one whose time they move: the grace period
@@ -139,11 +138,17 @@ is a duration, not a time of day, so the venue's clock (TimeSource) has nothing 
   cancels only its own orders. Rejected: refusing cancel on disconnect for the member's own session, which leaves a firm
   with one session without it; and cancelling the orders the gateway remembers the session entering, lost at a restart
   and blind to orders in flight (§10).
-- **Logouts the venue causes cancel nothing.** The session kill switch (RK-015) has its own semantics, which cancel on
-  disconnect must not widen. Stopping the venue logs every session out, but orders are recovered at the restart, so
-  cancelling them would turn every restart into a mass cancel; the timers are dropped and not re-armed at the restart.
-  Rejected: persisting the timers, which needs a journal of the gateway for a rare case the operator's mass cancel
-  covers.
+- **The venue's kill switch and the venue stopping cancel nothing.** The session kill switch (RK-015) has its own
+  semantics, which cancel on disconnect must not widen. The gateway records that it is logging the session out when the
+  switch is thrown (or when a Logon that slipped past it completes) and consumes that record at the `onLogout`, so a
+  session resumed before its logout completes (a counterparty that never answers the Logout, say) still cancels
+  nothing, while its next disconnection, once logged on again, does. Stopping the venue logs every session out, but
+  orders are recovered at the restart, so cancelling them would turn every restart into a mass cancel; the timers are
+  dropped and not re-armed at the restart. Rejected: persisting the timers, which needs a journal of the gateway for a
+  rare case the operator's mass cancel covers.
+- **Every other logout is a disconnection**, including one QuickFIX/J sends for a session-level fault of the
+  counterparty (a sequence number too low, an unanswered test request): the venue sent it, but the counterparty caused
+  it, and its engine is as likely to be lost as after a dropped connection.
 
 ### 12. A trader per order on the member's own session, by the Parties block (amended 2026-12-09)
 
