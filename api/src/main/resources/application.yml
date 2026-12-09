@@ -92,6 +92,12 @@ lob:
     #       - {minimum-value: "400000", deferral: MINUTES_60}
     #       - {minimum-value: "800000", deferral: MINUTES_120}
     #       - {minimum-value: "1500000", deferral: END_OF_DAY}
+    #     # The large-in-scale waiver of pre-trade transparency (docs/rulebook/pre-trade-transparency-waivers.md): an
+    #     # order a member asks to hide (REST "hidden": true, FIX MaxFloor=0) rests unseen if its price times its
+    #     # quantity is at least this, at entry and after any replace; left out, no order may be hidden. From the same
+    #     # turnover band in RTS 1 Annex II Table 1, as the operator reads it; a change takes a restart and applies to
+    #     # entries and replaces from then on, hidden orders already resting staying hidden.
+    #     large-in-scale-order: "650000"
     # Dated changes, in date order, such as ESMA's annual recalibration of the turnover bands. Each applies from the
     # start of its date in the venue's time zone before it; a trade keeps the settings in force at its time, so a
     # trade published, or due, before the change keeps its time. Never edit a change once in force, nor the settings

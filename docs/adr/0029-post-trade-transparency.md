@@ -99,7 +99,8 @@ The level-2 feed still shows the book change a deferred trade makes: displayed q
 at. That is pre-trade transparency, which the venue owes in real time (MiFIR art. 3), and it says that quantity left,
 not whether by a trade or a cancel, at what price against whom. Hiding it would need the large-in-scale waiver for
 orders (art. 4(1)(c)), which the venue does not model: an order that large is displayed like any other, or kept
-partly hidden as an iceberg (IC-002). The deferral protects the trade report, not the order. The deferred trade is
+partly hidden as an iceberg (IC-002). (ADR-0030 later added that waiver: the book change of a trade with a hidden
+order is not shown, as the order never was.) The deferral protects the trade report, not the order. The deferred trade is
 not pushed onto the feeds when it becomes due: the feeds are order-book feeds, sequenced per command (MD-005), and
 the endpoint is where publications are made.
 

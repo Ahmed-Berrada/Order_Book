@@ -35,7 +35,7 @@ Unsupported application messages get a `BusinessMessageReject` (`35=j`).
 | 38 | OrderQty | Whole lots |
 | 59 | TimeInForce | Optional, not allowed on stop orders. Limit: `0` Day (default) rests until the instrument closes ([day orders](../rulebook/day-orders.md)), `1` GTC until cancelled, `3` IOC, `4` FOK. Market: `0` Day (default) and `3` mean IOC, `4` FOK; `1` GTC is rejected (OT-001). Other values are refused |
 | 18 | ExecInst | Optional, limit orders only: `6` Participate don't initiate, i.e. post-only (OT-004). Other values are refused |
-| 111 | MaxFloor | Optional, limit GTC orders only: the peak of an [iceberg](../rulebook/iceberg-orders.md) order, in whole lots, at most `OrderQty` (IC-001) |
+| 111 | MaxFloor | Optional, limit GTC orders only: the peak of an [iceberg](../rulebook/iceberg-orders.md) order, in whole lots, at most `OrderQty` (IC-001). `0`, nothing shown, asks for the [large-in-scale waiver](../rulebook/pre-trade-transparency-waivers.md) (PW-001): a limit order, Day or GTC, that rests hidden if worth at least the instrument's threshold, `Price` × `OrderQty` (PW-002); refused `NOT_LARGE_IN_SCALE` otherwise. Before phase 7f, `MaxFloor=0` was taken as a fully visible order |
 | 60 | TransactTime | Required by FIX; the venue's own timestamp is authoritative |
 | 453 | NoPartyIDs | Optional: the executing trader, from a member's own session (see Executing trader) |
 
@@ -88,7 +88,9 @@ A successful replace is reported with `150=5` (Replaced), the new `ClOrdID`, the
 `OrigClOrdID`, the new `OrderQty`, `Price` and `LeavesQty`. If the new price crosses the book, `Trade`
 reports follow at once (OT-007). From then on the order answers to its new ClOrdID. Keeping the same
 price with a smaller or equal quantity keeps the order's place in the queue; anything else loses it
-(OT-006).
+(OT-006). A hidden order (`MaxFloor=0`) stays hidden; its replace is refused, `CxlRejReason=99`,
+`NOT_LARGE_IN_SCALE`, unless the new price times the new remaining quantity is still at or above the instrument's
+large-in-scale threshold (PW-003).
 
 ### OrderMassCancelRequest (`35=q`)
 
@@ -201,8 +203,8 @@ the stop's owner, as its own, even though another member's order caused the trig
 | Duplicate ClOrdID | `6` Duplicate order | `DUPLICATE_CLORDID` |
 | Unsupported field value (Side other than buy/sell, TimeInForce, ExecInst, OrdType), price or ExecInst on a market order, price missing on a limit order | `11` Unsupported order characteristic | `UNSUPPORTED_SIDE`, `UNSUPPORTED_TIME_IN_FORCE`, `UNSUPPORTED_EXEC_INST`, `UNSUPPORTED_ORD_TYPE`, `PRICE_NOT_ALLOWED_FOR_MARKET`, `POST_ONLY_NOT_ALLOWED_FOR_MARKET`, `MAX_FLOOR_NOT_ALLOWED_FOR_MARKET`, `PRICE_REQUIRED_FOR_LIMIT`, `STOP_PRICE_REQUIRED`, `STOP_PRICE_NOT_ALLOWED`, `STOP_ORDER_ATTRIBUTES` (TimeInForce, ExecInst or MaxFloor on a stop order) |
 | Time in force not allowed for the order (GTC market order, post-only IOC or FOK) | `11` Unsupported order characteristic | `INVALID_TIME_IN_FORCE` |
-| Zero, negative or fractional quantity or MaxFloor; MaxFloor above the quantity or on an IOC or FOK order | `13` Incorrect quantity | `INVALID_QUANTITY`, `FRACTIONAL_QUANTITY`, `INVALID_DISPLAY_QUANTITY` |
-| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's or the trader's message rate (OE-008, OE-011) or order-to-trade ratio (OE-009, OE-011), an instrument the member is restricted from (RK-007), the member's or the trader's credit limit (RK-008, RK-014), a suspended trader (RK-012), a suspended session not yet logged out (RK-015), Parties naming a trader the session may not act for (MB-009) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `TRADER_SUSPENDED`, `SESSION_SUSPENDED`, `UNKNOWN_TRADER`, `TRADER_NOT_ALLOWED`, `INVALID_PARTIES` |
+| Zero, negative or fractional quantity; negative or fractional MaxFloor; MaxFloor above the quantity or on an IOC or FOK order, `MaxFloor=0` included | `13` Incorrect quantity | `INVALID_QUANTITY`, `FRACTIONAL_QUANTITY`, `INVALID_DISPLAY_QUANTITY` |
+| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's or the trader's message rate (OE-008, OE-011) or order-to-trade ratio (OE-009, OE-011), an instrument the member is restricted from (RK-007), the member's or the trader's credit limit (RK-008, RK-014), a hidden order (`MaxFloor=0`) below the instrument's large-in-scale threshold (PW-002), a suspended trader (RK-012), a suspended session not yet logged out (RK-015), Parties naming a trader the session may not act for (MB-009) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `NOT_LARGE_IN_SCALE`, `TRADER_SUSPENDED`, `SESSION_SUSPENDED`, `UNKNOWN_TRADER`, `TRADER_NOT_ALLOWED`, `INVALID_PARTIES` |
 
 Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals before the engine carry
 `OrderID=NONE` and were not journaled.
@@ -221,6 +223,7 @@ Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals be
 | `99` Other | Refused by the venue (overload, halt, shutdown) | `OVERLOADED`, `HALTED`, `STOPPED` |
 | `99` Other | Parties that do not name a trader the session may act for (MB-009) | `UNKNOWN_TRADER`, `TRADER_NOT_ALLOWED`, `INVALID_PARTIES` |
 | `99` Other | Replace only: the member's or the trader's message rate or order-to-trade ratio (OE-008, OE-009, OE-011), an instrument it is restricted from (RK-007), or its or its trader's credit limit (RK-008, RK-014), or a suspended session (RK-015); cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `SESSION_SUSPENDED` |
+| `99` Other | Replace only: a hidden order that would no longer be large in scale (PW-003); the order is unchanged | `NOT_LARGE_IN_SCALE` |
 | `99` Other | Replace only: invalid new values, or refused by the engine (OT-005); the order is unchanged | `QUANTITY_NOT_ABOVE_FILLED`, `FRACTIONAL_QUANTITY`, `OFF_TICK_PRICE`, `ONLY_LIMIT_PRICE_AND_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `POST_ONLY_WOULD_TRADE` |
 
 A ClOrdID used by a refused cancel or replace request stays used. A cancel or replace whose journal
