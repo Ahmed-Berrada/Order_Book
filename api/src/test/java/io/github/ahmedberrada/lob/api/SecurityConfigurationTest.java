@@ -235,7 +235,7 @@ class SecurityConfigurationTest {
     private static LobProperties fixProperties(boolean secure, Map<String, String> passwords) {
         return new LobProperties(Path.of("x"), 10, io.github.ahmedberrada.lob.journal.FsyncPolicy.OS, 0, List.of(),
                 new LobProperties.FixProperties(true, "127.0.0.1", 9999, "LOB", List.of("MEMBER1"), List.of("RISK"),
-                        null, SelfTradeMode.CANCEL_NEWEST, passwords, null),
+                        null, SelfTradeMode.CANCEL_NEWEST, passwords, null, Map.of()),
                 null, null, List.of(), new LobProperties.SecurityProperties(secure, List.of(), 5,
                         java.time.Duration.ofMinutes(1), false, java.time.Duration.ofMinutes(10), null), null, null, null, null);
     }

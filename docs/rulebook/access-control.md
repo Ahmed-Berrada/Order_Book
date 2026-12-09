@@ -69,8 +69,9 @@ off too. A FIX session acts for the member its CompID is provisioned under, as b
   principal acts for its member itself, trader `0`. A token whose trader claim is not `0` or a positive ID, or names a
   trader its member does not have, or is not a `MEMBER` token, or is an `ADMIN` token, is refused (`401`);
 - a FIX session listed under a trader (`lob.members[i].traders[j].fix-comp-ids`) acts for that trader, and one listed
-  under the member for the member itself; one session per trader, and all of a member's sessions share its self-trade
-  group (SP-001), so they never trade with each other;
+  under the member for the member itself, or, order by order, for a trader of the member that the order names
+  (MB-009); one session per trader, and all of a member's sessions share its self-trade group (SP-001), so they never
+  trade with each other;
 - the `X-Trader-Id` header may be omitted by a `MEMBER` principal, or must name its own trader; anything else is
   answered `403`. An `ADMIN` naming a member may name one of its configured traders; a trader the member does not have,
   or a trader without a member, is answered `400`.
