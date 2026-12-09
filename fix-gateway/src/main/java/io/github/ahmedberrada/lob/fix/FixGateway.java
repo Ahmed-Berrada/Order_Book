@@ -82,27 +82,35 @@ public final class FixGateway implements AutoCloseable {
         FixApplication application = new FixApplication(service, dropCopies, selfTrade, traders, authenticator);
         application.namedTraders(config::isTraderOf);                     // MB-009
         Runnable stopTimers = () -> { };
-        if (!config.cancelOnDisconnect().isEmpty()) {                     // RK-016
-            Map<SessionID, Duration> graces = new HashMap<>();
-            config.cancelOnDisconnect().forEach((compId, policy) ->
-                    graces.put(new SessionID(BEGIN_STRING, config.senderCompId(), compId), policy.grace()));
-            if (scheduler == null) {
-                DisconnectGuard.ThreadScheduler thread = new DisconnectGuard.ThreadScheduler();
-                scheduler = thread;
-                stopTimers = thread::close;
+        try {
+            if (!config.cancelOnDisconnect().isEmpty()) {                 // RK-016
+                Map<SessionID, Duration> graces = new HashMap<>();
+                config.cancelOnDisconnect().forEach((compId, policy) ->
+                        graces.put(new SessionID(BEGIN_STRING, config.senderCompId(), compId), policy.grace()));
+                if (scheduler == null) {
+                    DisconnectGuard.ThreadScheduler thread = new DisconnectGuard.ThreadScheduler();
+                    scheduler = thread;
+                    stopTimers = thread::close;
+                }
+                application.cancelOnDisconnect(graces, scheduler);
             }
-            application.cancelOnDisconnect(graces, scheduler);
+            service.addListener(application);
+            ThreadedSocketAcceptor acceptor = new ThreadedSocketAcceptor(application,
+                    new FileStoreFactory(settings), settings, new SLF4JLogFactory(settings),
+                    new DefaultMessageFactory());
+            if (tls != null && tls.bindCertificateToCompId()) {          // AC-013
+                PeerCertificates peers = new PeerCertificates();
+                acceptor.setIoFilterChainBuilder(chain -> chain.addLast("lob-peer-certificates", peers));
+                application.bindCertificates(peers);
+            }
+            acceptor.start();
+            return new FixGateway(acceptor, application, config, stopTimers);
+        } catch (ConfigError | RuntimeException e) {
+            // not started (the port in use, say): nothing may outlive it, the timer thread included
+            application.close();
+            stopTimers.run();
+            throw e;
         }
-        service.addListener(application);
-        ThreadedSocketAcceptor acceptor = new ThreadedSocketAcceptor(application, new FileStoreFactory(settings),
-                settings, new SLF4JLogFactory(settings), new DefaultMessageFactory());
-        if (tls != null && tls.bindCertificateToCompId()) {              // AC-013
-            PeerCertificates peers = new PeerCertificates();
-            acceptor.setIoFilterChainBuilder(chain -> chain.addLast("lob-peer-certificates", peers));
-            application.bindCertificates(peers);
-        }
-        acceptor.start();
-        return new FixGateway(acceptor, application, config, stopTimers);
     }
 
     /** Who a member session acts for, or empty for a drop copy session or a CompID the gateway does not serve. */

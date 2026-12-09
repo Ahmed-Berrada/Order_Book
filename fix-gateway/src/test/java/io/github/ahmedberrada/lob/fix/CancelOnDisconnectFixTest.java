@@ -3,6 +3,7 @@ package io.github.ahmedberrada.lob.fix;
 import static io.github.ahmedberrada.lob.fix.Orders.field;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.ahmedberrada.lob.core.LimitOrder;
 import io.github.ahmedberrada.lob.core.Rulebook;
@@ -17,6 +18,8 @@ import io.github.ahmedberrada.lob.service.MatchingService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -31,6 +34,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import quickfix.ConfigError;
 import quickfix.Message;
 import quickfix.Session;
 import quickfix.SessionID;
@@ -289,6 +293,26 @@ class CancelOnDisconnectFixTest {
         gateway = FixGateway.start(service, config(Map.of(
                 "ALPHA_T7", new CancelOnDisconnect(Scope.TRADER, Duration.ofMillis(50)))));
         FixTestClient trader7 = logon("ALPHA_T7");
+        bid(trader7, "B-1", "AAPL", "185.00");
+        trader7.disconnect();
+        await(() -> bids("AAPL") == 0, "the order to be cancelled 50 ms after the disconnection");
+    }
+
+    @Test
+    void aGatewayThatCannotStartLeavesNoTimerThreadBehind() throws Exception {
+        gateway.close();
+        try (ServerSocket taken = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+            port = taken.getLocalPort();                           // the port is in use: the acceptor cannot bind
+            assertThatThrownBy(() -> FixGateway.start(service, config(Map.of(
+                    "ALPHA_T7", new CancelOnDisconnect(Scope.TRADER, GRACE)))))
+                    .isInstanceOfAny(ConfigError.class, RuntimeException.class);
+        }
+        assertThat(Thread.getAllStackTraces().keySet()).noneMatch(
+                thread -> thread.getName().equals("lob-fix-cancel-on-disconnect") && thread.isAlive());
+        port = FixVenue.freePort();
+        gateway = FixGateway.start(service, config(Map.of(
+                "ALPHA_T7", new CancelOnDisconnect(Scope.TRADER, Duration.ofMillis(50)))));
+        FixTestClient trader7 = logon("ALPHA_T7");                 // and the venue starts as usual afterwards
         bid(trader7, "B-1", "AAPL", "185.00");
         trader7.disconnect();
         await(() -> bids("AAPL") == 0, "the order to be cancelled 50 ms after the disconnection");
