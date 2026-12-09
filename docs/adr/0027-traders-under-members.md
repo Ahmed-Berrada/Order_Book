@@ -8,7 +8,7 @@
 A member is a firm; its orders are entered by desks, traders and algorithms that the venue so far could not tell
 apart. RTS 6 asks for limits and a kill functionality that can reach a trader or an algorithm, not only the whole
 firm, and RTS 22 and RTS 24 identify who decided and who executed. Rules:
-[`members-and-risk.md`](../rulebook/members-and-risk.md) (MB-005 to MB-008, RK-009 to RK-013) and
+[`members-and-risk.md`](../rulebook/members-and-risk.md) (MB-005 to MB-009, RK-009 to RK-016) and
 [`access-control.md`](../rulebook/access-control.md) (AC-016).
 
 ## Decisions
@@ -58,7 +58,7 @@ with the RTS 22 fields 57 to 60 (phase 5h), never in the engine or its journal.
 ### 6. One FIX session per trader, for now
 
 A session acts for one trader, configured under its member; the member's own sessions act for trader `0`. A trader
-on a shared session (FIX party tags per order) is left for later. With one session per trader, the trader's kill
+on a shared session (FIX party tags per order) came later (§12). With one session per trader, the trader's kill
 switch is the session's (§10). Two sessions for one trader stop the venue from starting.
 
 ### 7. A replace is checked against the trader of the order
@@ -145,12 +145,38 @@ is a duration, not a time of day, so the venue's clock (TimeSource) has nothing 
   Rejected: persisting the timers, which needs a journal of the gateway for a rare case the operator's mass cancel
   covers.
 
+### 12. A trader per order on the member's own session, by the Parties block (amended 2026-12-09)
+
+A firm often runs one engine and one session for many desks or algorithms; one session per trader (§6) made it open a
+session each to have their limits and kill switches apply. A member's own session may now name the trader of each
+order in FIX 4.4's Parties block: one party of role `12`, executing trader, source `D`, proprietary, and the trader's ID,
+the short code the venue already keeps (§5), as PartyID (MB-009). The gateway resolves it against the member's
+configured traders and submits the command for that trader, exactly as the trader's own session would: the engine,
+throttles, credit limits, attribution and order records need no change, since the trader was already an argument of
+every command (§1). The order remembers the trader in the gateway, so a cancel or replace naming another trader is
+refused as unknown before the engine (MB-007, which the engine applies anyway), and its reports repeat the block, as
+members' engines expect of a party they set.
+
+- **A trader's session cannot name another.** It would let one trader's credentials act for another; naming itself is
+  accepted and echoed, so a member can send the block on every session.
+- **No party, trader `0`.** Existing members change nothing. Other roles are ignored rather than refused, since engines
+  send client and firm parties the venue does not use.
+- **A mass cancel cannot name a trader.** FIX 4.4's OrderMassCancelRequest has no Parties block and the venue validates
+  against the standard dictionary; from the member's own session it stays the member's, all its traders' included. A
+  trader's orders are cancelled one by one, by its own session's mass cancel, or by its kill switch.
+- **The kill switch of the member's own session still cancels nothing** (§10): it cannot tell the orders it entered for
+  its traders from theirs, and those are cancelled by each trader's kill switch.
+
+Rejected: a TargetSubID or SenderSubID per trader in the header, which FIX gives to routing rather than to the
+parties of an order; and the client's own trader codes mapped by a table per member,
+which would add a second identifier for what the short code already is.
+
 ## Consequences
 
 - ➕ Limits, positions and kill switches per trader replay exactly and are in every snapshot.
 - ➕ Old journals and snapshots read unchanged, as trader `0`; journals are not rewritten, seals and replication hold.
-- ➕ One mechanism for REST (users, tokens, `X-Trader-Id`) and FIX (a session per trader).
+- ➕ One mechanism for REST (users, tokens, `X-Trader-Id`) and FIX (a session per trader, or a trader per order on the
+  member's own session).
 - ➖ No downgrade once version 10 records are written.
 - ➖ A member's own session's kill switch cancels none of its orders, and a restart lifts a session's block.
-- ➖ No trader per order on a shared FIX session.
 - ➖ Cancel on disconnect is journaled as a mass cancel, and its grace periods do not survive a restart.

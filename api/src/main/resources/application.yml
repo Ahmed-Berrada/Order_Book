@@ -125,8 +125,10 @@ lob:
   #     throttle:
   #       messages-per-second: 5000
   #       max-order-to-trade-ratio: 0
-  #     # Its traders (MB-005): short codes unique within the member; the member itself is trader 0. Each has its
-  #     # own FIX sessions (also listed in lob.fix.members) and its own limits, which narrow the member's (RK-009).
+  #     # Its traders (MB-005): short codes unique within the member; the member itself is trader 0. Each may have
+  #     # its own FIX sessions (also listed in lob.fix.members), and its own limits, which narrow the member's (RK-009).
+  #     # The member's own sessions may also enter an order for any of them, naming it in the order's Parties block
+  #     # (448=<trader id>, 447=D, 452=12; MB-009): a trader needs no session of its own.
   #     traders:
   #       - id: 7
   #         name: desk-7

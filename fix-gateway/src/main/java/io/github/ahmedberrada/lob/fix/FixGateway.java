@@ -80,6 +80,7 @@ public final class FixGateway implements AutoCloseable {
             }
         }
         FixApplication application = new FixApplication(service, dropCopies, selfTrade, traders, authenticator);
+        application.namedTraders(config::isTraderOf);                     // MB-009
         Runnable stopTimers = () -> { };
         if (!config.cancelOnDisconnect().isEmpty()) {                     // RK-016
             Map<SessionID, Duration> graces = new HashMap<>();
