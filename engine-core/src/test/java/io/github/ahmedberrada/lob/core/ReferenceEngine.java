@@ -20,6 +20,7 @@ final class ReferenceEngine {
         final long price;
         final boolean postOnly;
         final long display;            // 0: fully visible
+        final boolean hidden;          // the large-in-scale waiver: shows nothing, behind what shows (PW-005)
         final SelfTradeInstruction stp;
         boolean day;
         final long member = takerMember;
@@ -29,6 +30,12 @@ final class ReferenceEngine {
 
         Resting(long id, Side side, long price, long remaining, boolean postOnly, long display,
                 SelfTradeInstruction stp) {
+            this(id, side, price, remaining, postOnly, display, stp, false);
+        }
+
+        Resting(long id, Side side, long price, long remaining, boolean postOnly, long display,
+                SelfTradeInstruction stp, boolean hidden) {
+            this.hidden = hidden;
             this.stp = stp;
             this.id = id;
             this.side = side;
@@ -36,7 +43,7 @@ final class ReferenceEngine {
             this.remaining = remaining;
             this.postOnly = postOnly;
             this.display = display;
-            this.visible = display == 0 ? remaining : Math.min(display, remaining);
+            this.visible = hidden ? 0 : display == 0 ? remaining : Math.min(display, remaining);
         }
     }
 
@@ -114,9 +121,10 @@ final class ReferenceEngine {
         switch (command) {
             case CancelOrder cancel -> cancel(cancel.orderId(), events);
             case LimitOrder order -> newOrder(order.side(), order.priceTicks(), true, order.quantity(),
-                    order.timeInForce(), order.postOnly(), order.displayQuantity(), order.selfTrade(), events);
+                    order.timeInForce(), order.postOnly(), order.displayQuantity(), order.hidden(), order.selfTrade(),
+                    events);
             case MarketOrder order -> newOrder(order.side(), 0, false, order.quantity(),
-                    order.timeInForce(), false, 0, order.selfTrade(), events);
+                    order.timeInForce(), false, 0, false, order.selfTrade(), events);
             case ReplaceOrder replace -> replace(replace, events);
             case StopOrder stop -> stop(stop, events);
             case SetPhase setPhase -> setPhase(setPhase.phase(), events);
@@ -192,7 +200,7 @@ final class ReferenceEngine {
             events.add(new StopTriggered(++lastSequence, next.id()));
             boolean isLimit = next.limit() != 0;
             complete(next.id(), next.side(), next.limit(), isLimit, next.quantity(),
-                    isLimit ? TimeInForce.GTC : TimeInForce.IOC, false, 0, next.stp(), events);
+                    isLimit ? TimeInForce.GTC : TimeInForce.IOC, false, 0, false, next.stp(), events);
         }
     }
 
@@ -247,7 +255,8 @@ final class ReferenceEngine {
                 replace.quantity(), kept));
         if (kept) {
             order.remaining = replace.quantity();
-            order.visible = order.display == 0 ? replace.quantity() : Math.min(order.visible, replace.quantity());
+            order.visible = order.hidden ? 0
+                    : order.display == 0 ? replace.quantity() : Math.min(order.visible, replace.quantity());
             return;
         }
         resting.remove(order);
@@ -255,7 +264,7 @@ final class ReferenceEngine {
         takerTrader = order.trader;
         if (phase == TradingPhase.CALL) {
             Resting entering = new Resting(order.id, order.side, replace.priceTicks(), replace.quantity(),
-                    order.postOnly, order.display, order.stp);
+                    order.postOnly, order.display, order.stp, order.hidden);
             entering.day = order.day;
             enterCall(entering, events);
             return;
@@ -265,7 +274,7 @@ final class ReferenceEngine {
             events.add(new OrderCancelled(++lastSequence, order.id, left, CancelReason.SELF_TRADE_PREVENTION));
         } else if (left > 0) {
             Resting remainder = new Resting(order.id, order.side, replace.priceTicks(), left, order.postOnly,
-                    order.display, order.stp);
+                    order.display, order.stp, order.hidden);
             remainder.day = order.day;
             if (breached) {
                 enterCall(remainder, events);
@@ -464,7 +473,7 @@ final class ReferenceEngine {
                 return;
             }
         }
-        order.visible = order.remaining;
+        order.visible = order.hidden ? 0 : order.remaining;
         rest(order, events);
     }
 
@@ -550,10 +559,11 @@ final class ReferenceEngine {
                     .thenComparing(Comparator.reverseOrder())).get();
         }
         events.add(new AuctionPriceDetermined(++lastSequence, price, best));
+        // stable: arrival order, the hidden orders after the shown ones at each price (PW-005)
         List<Resting> buys = resting.stream().filter(o -> o.side == Side.BUY && o.price >= price)
-                .sorted(Comparator.comparingLong((Resting o) -> -o.price)).toList();   // stable: arrival order
+                .sorted(Comparator.comparingLong((Resting o) -> -o.price).thenComparing(o -> o.hidden)).toList();
         List<Resting> sells = resting.stream().filter(o -> o.side == Side.SELL && o.price <= price)
-                .sorted(Comparator.comparingLong((Resting o) -> o.price)).toList();
+                .sorted(Comparator.comparingLong((Resting o) -> o.price).thenComparing(o -> o.hidden)).toList();
         int b = 0;
         int s = 0;
         long left = best;
@@ -563,8 +573,8 @@ final class ReferenceEngine {
             long fill = Math.min(left, Math.min(buy.remaining, sell.remaining));
             buy.remaining -= fill;
             sell.remaining -= fill;
-            buy.visible = buy.remaining;
-            sell.visible = sell.remaining;
+            buy.visible = buy.hidden ? 0 : buy.remaining;
+            sell.visible = sell.hidden ? 0 : sell.remaining;
             left -= fill;
             Resting taker = buy.id > sell.id ? buy : sell;
             Resting maker = taker == buy ? sell : buy;
@@ -594,7 +604,7 @@ final class ReferenceEngine {
     }
 
     private void newOrder(Side side, long price, boolean isLimit, long quantity, TimeInForce tif, boolean postOnly,
-            long display, SelfTradeInstruction stp, List<Event> events) {
+            long display, boolean hidden, SelfTradeInstruction stp, List<Event> events) {
         long id = ++lastOrderId;
         RejectReason reason = null;
         if (phase == TradingPhase.CLOSED
@@ -608,7 +618,8 @@ final class ReferenceEngine {
         if (reason == null) {
             reason = attributeFailure(side, isLimit, tif, postOnly, anyCross, stp);
         }
-        if (reason == null && isLimit && (display < 0 || display > quantity || (display != 0 && !tif.rests()))) {
+        if (reason == null && isLimit && (display < 0 || display > quantity || (display != 0 && !tif.rests())
+                || (hidden && (display != 0 || !tif.rests())))) {
             reason = RejectReason.INVALID_DISPLAY_QUANTITY;
         }
         if (reason == null && isLimit && stp.group() < 0) {
@@ -623,12 +634,14 @@ final class ReferenceEngine {
         }
         events.add(new OrderAccepted(++lastSequence, id));
         if (phase == TradingPhase.CALL) {
-            Resting entering = new Resting(id, side, price, quantity, false, display == quantity ? 0 : display, stp);
+            Resting entering = new Resting(id, side, price, quantity, false, display == quantity ? 0 : display, stp,
+                    hidden);
             entering.day = tif == TimeInForce.DAY;
             enterCall(entering, events);
             return;
         }
-        complete(id, side, price, isLimit, quantity, tif, postOnly, display == quantity ? 0 : display, stp, events);
+        complete(id, side, price, isLimit, quantity, tif, postOnly, display == quantity ? 0 : display, hidden, stp,
+                events);
     }
 
     private RejectReason attributeFailure(Side side, boolean isLimit, TimeInForce tif, boolean postOnly,
@@ -665,7 +678,7 @@ final class ReferenceEngine {
     }
 
     private void complete(long id, Side side, long price, boolean isLimit, long quantity, TimeInForce tif,
-            boolean postOnly, long display, SelfTradeInstruction stp, List<Event> events) {
+            boolean postOnly, long display, boolean hidden, SelfTradeInstruction stp, List<Event> events) {
         if (tif == TimeInForce.FOK && fillableByFok(side, clamp(side, price, isLimit), true, stp) < quantity) {
             events.add(new OrderCancelled(++lastSequence, id, quantity, CancelReason.FILL_OR_KILL));
             return;
@@ -680,7 +693,7 @@ final class ReferenceEngine {
             events.add(new OrderCancelled(++lastSequence, id, left,
                     breached ? CancelReason.VOLATILITY_INTERRUPTION : CancelReason.UNFILLED_MARKET_REMAINDER));
         } else if (tif.rests()) {
-            Resting remainder = new Resting(id, side, price, left, postOnly, display, stp);
+            Resting remainder = new Resting(id, side, price, left, postOnly, display, stp, hidden);
             remainder.day = tif == TimeInForce.DAY;
             if (breached) {
                 enterCall(remainder, events);
@@ -701,8 +714,10 @@ final class ReferenceEngine {
         while (left > 0) {
             Resting best = null;
             for (Resting candidate : resting) {
+                // price, then what shows before what is hidden (PW-005), then arrival: the list's order
                 boolean better = best == null
-                        || (side == Side.BUY ? candidate.price < best.price : candidate.price > best.price);
+                        || (side == Side.BUY ? candidate.price < best.price : candidate.price > best.price)
+                        || (candidate.price == best.price && best.hidden && !candidate.hidden);
                 if (crosses(candidate, side, price, isLimit) && better) {
                     best = candidate;
                 }
@@ -728,10 +743,10 @@ final class ReferenceEngine {
                 pending = true;
                 break;
             }
-            long fill = Math.min(left, best.visible);
+            long fill = Math.min(left, best.hidden ? best.remaining : best.visible);
             left -= fill;
             best.remaining -= fill;
-            best.visible -= fill;
+            best.visible -= best.hidden ? 0 : fill;
             if (best.remaining == 0) {
                 resting.remove(best);
             }
@@ -750,7 +765,7 @@ final class ReferenceEngine {
                 reference = lastTrade;
             }
             commandTrades.add(best.price);
-            if (best.remaining > 0 && best.visible == 0) {
+            if (best.remaining > 0 && best.visible == 0 && !best.hidden) {
                 // a new peak, behind everything else: last in arrival order
                 best.visible = Math.min(best.display, best.remaining);
                 resting.remove(best);

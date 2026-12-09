@@ -3,13 +3,19 @@ package io.github.ahmedberrada.lob.core;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 
-/** All resting orders of one side at one price, in arrival order (CT-002). */
+/**
+ * All resting orders of one side at one price, in arrival order (CT-002): the orders that show something first, then
+ * the hidden orders of the large-in-scale waiver, each queue in arrival order (PW-005).
+ */
 final class PriceLevel {
 
     private final long priceTicks;
     private Order head;
     private Order tail;
+    private Order hiddenHead;
+    private Order hiddenTail;
     private int size;
+    private int hiddenCount;
     private long totalQuantity;
     private long displayedQuantity;
 
@@ -35,14 +41,22 @@ final class PriceLevel {
         return size;
     }
 
+    /** The orders the market may see: all but the hidden ones (PW-006). */
+    int displayedOrderCount() {
+        return size - hiddenCount;
+    }
+
     boolean isEmpty() {
         return size == 0;
     }
 
-    /** The queue, oldest order first. Read-only: do not change the level while iterating. */
+    /**
+     * The queue in priority order: the shown orders oldest first, then the hidden ones oldest first (PW-005).
+     * Read-only: do not change the level while iterating.
+     */
     Iterable<Order> orders() {
         return () -> new Iterator<>() {
-            private Order cursor = head;
+            private Order cursor = head != null ? head : hiddenHead;
 
             @Override
             public boolean hasNext() {
@@ -55,7 +69,7 @@ final class PriceLevel {
                     throw new NoSuchElementException();
                 }
                 Order current = cursor;
-                cursor = cursor.next;
+                cursor = cursor.next != null || current.hidden ? cursor.next : hiddenHead;
                 return current;
             }
         };
@@ -63,7 +77,7 @@ final class PriceLevel {
 
     /** Whether any resting order here belongs to a self-trade prevention group (SP-006). */
     boolean holdsGroup(long group) {
-        for (Order order = head; order != null; order = order.next) {
+        for (Order order : orders()) {
             if (order.selfTrade.group() == group) {
                 return true;
             }
@@ -71,12 +85,12 @@ final class PriceLevel {
         return false;
     }
 
-    /** The order with time priority at this price. */
+    /** The order with priority at this price: the oldest shown order, or else the oldest hidden one (PW-005). */
     Order first() {
-        return head;
+        return head != null ? head : hiddenHead;
     }
 
-    /** Joins the back of the queue (CT-005). */
+    /** Joins the back of its queue (CT-005, PW-005). */
     void add(Order order) {
         link(order);
         totalQuantity += order.remainingQuantity;
@@ -84,51 +98,74 @@ final class PriceLevel {
     }
 
     private void link(Order order) {
-        order.previous = tail;
+        Order last = order.hidden ? hiddenTail : tail;
+        order.previous = last;
         order.next = null;
-        if (tail == null) {
-            head = order;
+        if (last == null) {
+            if (order.hidden) {
+                hiddenHead = order;
+            } else {
+                head = order;
+            }
         } else {
-            tail.next = order;
+            last.next = order;
         }
-        tail = order;
+        if (order.hidden) {
+            hiddenTail = order;
+            hiddenCount++;
+        } else {
+            tail = order;
+        }
         size++;
     }
 
     private void unlink(Order order) {
         if (order.previous == null) {
-            head = order.next;
+            if (order.hidden) {
+                hiddenHead = order.next;
+            } else {
+                head = order.next;
+            }
         } else {
             order.previous.next = order.next;
         }
         if (order.next == null) {
-            tail = order.previous;
+            if (order.hidden) {
+                hiddenTail = order.previous;
+            } else {
+                tail = order.previous;
+            }
         } else {
             order.next.previous = order.previous;
         }
         order.previous = null;
         order.next = null;
+        if (order.hidden) {
+            hiddenCount--;
+        }
         size--;
     }
 
     /**
-     * Fills the first order, at most its displayed quantity (IC-003). A fully filled order leaves the
+     * Fills the first order, at most what it can trade now (IC-003, PW-005). A fully filled order leaves the
      * queue; a partly filled one keeps its place; an iceberg whose peak is gone shows a new peak at the
-     * back of the queue (IC-004).
+     * back of the queue (IC-004). A hidden order shows nothing before or after (PW-006).
      *
      * @return whether the first order was an iceberg that refilled its peak
      */
     boolean fillFirst(long quantity) {
-        Order first = head;
+        Order first = first();
         first.remainingQuantity -= quantity;
-        first.displayed -= quantity;
         totalQuantity -= quantity;
-        displayedQuantity -= quantity;
+        if (!first.hidden) {
+            first.displayed -= quantity;
+            displayedQuantity -= quantity;
+        }
         if (first.remainingQuantity == 0) {
             unlink(first);
             return false;
         }
-        if (first.displayed == 0) {
+        if (first.displayed == 0 && !first.hidden) {
             unlink(first);
             first.displayed = first.peak(first.remainingQuantity);
             displayedQuantity += first.displayed;
