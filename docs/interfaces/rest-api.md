@@ -25,7 +25,7 @@ carries HTTP Basic credentials, over TLS whenever the port is open beyond loopba
 
 | Role | May |
 |---|---|
-| `READ` | every `GET`: instruments, books, trades made public, order status, the market-data feed |
+| `READ` | every `GET`: instruments, books, trades made public, order status (of the caller's own orders only, AC-017), the market-data feed |
 | `MEMBER` | also enter, replace and cancel orders, for its own member, or its own trader of it (AC-016) |
 | `ADMIN` | also set the trading phase, members' and traders' limits, and their kill switches; may act for any member with `X-Member-Id`, and any of its traders with `X-Trader-Id` |
 
@@ -180,7 +180,11 @@ times the new quantity is still at or above the threshold (PW-003).
 ```
 
 An order that is not resting (filled, cancelled or unknown) returns `resting: false`.
-`restingQuantity` is the full remainder, hidden quantity included: it is meant for the order's owner.
+`restingQuantity` is the full remainder, hidden quantity included, so it is answered to the order's owner only
+(AC-017): a `MEMBER` user of the order's member (a user bound to a trader other than `0`, for that trader's own orders
+only) or an `ADMIN`. To anyone else, a `READ` user or another member's, someone else's order is answered exactly
+as an unknown order: `200` with `resting: false` and `restingQuantity: 0`. The headers `X-Member-Id` and
+`X-Trader-Id` do not apply.
 
 ### Members
 
@@ -309,7 +313,7 @@ when the response stopped at `limit`; `next` is then its last publication time. 
 | `422` | Off-tick price (OE-002) | `OFF_TICK_PRICE` |
 | `422` | Rejected by the engine (CT-007, CT-009, OT-001, OT-004); the body carries the `orderId` it consumed | `INVALID_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `NO_LIQUIDITY`, `INVALID_TIME_IN_FORCE`, `POST_ONLY_WOULD_TRADE`, `INVALID_DISPLAY_QUANTITY`, `STOP_PRICE_ALREADY_REACHED`, `NOT_ALLOWED_IN_PHASE`, `INVALID_TICK_SIZE`, `MEMBER_SUSPENDED`, `TRADER_SUSPENDED`, `RISK_ORDER_QUANTITY`, `RISK_ORDER_NOTIONAL`, `RISK_PRICE_COLLAR`, `RISK_OPEN_ORDERS`, `RISK_POSITION` |
 | `422` | Replace refused by the engine (OT-005); the order is unchanged | the same reasons |
-| `422` | A hidden order, or a replace of one, worth less than the instrument's large-in-scale threshold, or in an instrument without one (PW-002, PW-003); not journaled, no order ID | `NOT_LARGE_IN_SCALE` |
+| `422` | A hidden order, or a replace of one, worth less than the instrument's large-in-scale threshold, or in an instrument without one (PW-002, PW-003); not journaled, no order ID. Assessed only once the cheaper checks pass: a hidden order that is `IOC` or `FOK`, has a `displayQuantity` or a price or quantity that is not positive, and a replace in the `CLOSED` phase or with a new price or quantity that is not positive, get the engine's reason instead | `NOT_LARGE_IN_SCALE` |
 | `403` | The member is restricted from this instrument (RK-007): new orders and replaces are refused, cancels are accepted | `RESTRICTED` |
 | `403` | The order would take the member, or its trader, over its credit limit across the venue (RK-008, RK-014); cancels are accepted | `CREDIT_LIMIT` |
 | `429` | The member, or its trader, is over its message rate (OE-008, OE-011) or its order-to-trade ratio for the day (OE-009, OE-011), with `Retry-After` in seconds: until the next message is accepted, or at most until the end of the UTC day (new trades can lift the ratio refusal sooner). Cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT` |

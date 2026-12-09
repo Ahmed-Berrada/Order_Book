@@ -60,6 +60,14 @@ project reads art. 7 and ESMA's answer that an order large in scale when entered
 executed; the alternative, showing the remainder once it falls below the threshold, would publish a residue of an
 order the member wanted hidden, at a moment chosen by its counterparties.
 
+Reasons follow the engine's order of checks where they can. The threshold of a new hidden order is checked before the
+instrument, after the checks that cost nothing and that the engine would make first: an order that cannot be hidden
+(IOC or FOK, an iceberg) or has a price or quantity that is not positive goes to the engine, which rejects it with
+its reason, as the FIX rules of engagement list them. A replace is checked on the instrument's thread, after the
+phase (`CLOSED` gets `NOT_ALLOWED_IN_PHASE`) and the same validation; a suspended member or trader has no resting
+order, so its replace is `UNKNOWN_ORDER`. A new order is still held to the threshold before the phase and the
+member's suspension, which only the instrument knows.
+
 ### 3. Price, then display, then time
 
 A hidden order trades with incoming orders at its price like any order, but at one price what is shown trades first:
@@ -98,7 +106,11 @@ Every public channel was audited:
 | `GET .../book` | no | the displayed depth leaves hidden orders out, a price holding only them included |
 | Trades on the feeds and on `GET .../trades` (TT-001 to TT-010) | the trade, after it | a trade with a hidden order is a trade: published at once, or deferred with `LRGS` if it is large in scale itself; its book change is the incoming order's only |
 | An uncross | the trades, after it | the venue publishes no indicative auction price or volume (ADR-0013 left it for later), so a hidden order counts in the uncross without being seen before it; an indicative price added later must decide whether to count hidden orders, which would reveal them |
-| `GET .../orders/{id}`, order responses, FIX execution reports, drop copy | to the member, its risk systems and its counterparty in a trade | none: order status and trade reports, not pre-trade data |
+| `GET .../orders/{id}` | to the order's member (to a trader's principal, its own orders only; trader 0, all its member's) and to `ADMIN` | scoped (AC-017): any other caller, a `READ` user or another member, gets exactly the answer to an unknown order, decided on the instrument's thread from the order's owner. Rejected: the `READ` role alone, which would tell anyone a hidden order's remainder |
+| Order responses, FIX execution reports | to the member and its counterparty in a trade | none: order status and trade reports, not pre-trade data |
+| FIX drop copy (DC-001) | to every drop copy session: every member's hidden orders, as they are entered, amended and traded | accepted: drop copy sessions are venue-wide, provisioned for the operator and clearing, never for a member, and copy every member's execution reports; they are not the public, and must not be given to a member. A member's own risk systems use its own sessions |
+| `CREDIT_LIMIT` refusals (RK-008, RK-014) | nothing | the reservation prices sells, replaces and market orders at the displayed best bid and ask, without hidden orders: reckoned at the full best bid, a refusal or its absence would reveal a hidden bid's price to any limited member, without a journaled command or a throttled message. So a sell that trades with a hidden bid above the displayed one is reckoned below what it then puts at stake, one more case of prices moving after the check |
+| A volatility interruption (VI-002, VI-003) | that executable interest rests outside the band, at about the price that breached | accepted, inherent: an incoming order that would trade with a hidden order outside the band breaches it like any fill, and the interruption, with the price that breached, is public. Exempting hidden orders from the band would let them make the trades the band forbids |
 | `PUT .../phase` response | an uncross's volume, to `ADMIN` | none: the operator is not the public |
 | Feed updates' command sequence | that some command changed nothing public | accepted: rejections and member commands make the same gaps; it says nothing of what the command was |
 | Post-only rejection, FOK fill | to the member whose order met it | accepted: the hidden order is executable liquidity, and trading with it reveals it too |

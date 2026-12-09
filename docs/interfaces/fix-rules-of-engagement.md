@@ -35,7 +35,7 @@ Unsupported application messages get a `BusinessMessageReject` (`35=j`).
 | 38 | OrderQty | Whole lots |
 | 59 | TimeInForce | Optional, not allowed on stop orders. Limit: `0` Day (default) rests until the instrument closes ([day orders](../rulebook/day-orders.md)), `1` GTC until cancelled, `3` IOC, `4` FOK. Market: `0` Day (default) and `3` mean IOC, `4` FOK; `1` GTC is rejected (OT-001). Other values are refused |
 | 18 | ExecInst | Optional, limit orders only: `6` Participate don't initiate, i.e. post-only (OT-004). Other values are refused |
-| 111 | MaxFloor | Optional, limit GTC orders only: the peak of an [iceberg](../rulebook/iceberg-orders.md) order, in whole lots, at most `OrderQty` (IC-001). `0`, nothing shown, asks for the [large-in-scale waiver](../rulebook/pre-trade-transparency-waivers.md) (PW-001): a limit order, Day or GTC, that rests hidden if worth at least the instrument's threshold, `Price` × `OrderQty` (PW-002); refused `NOT_LARGE_IN_SCALE` otherwise. Before phase 7f, `MaxFloor=0` was taken as a fully visible order |
+| 111 | MaxFloor | Optional, limit GTC orders only: the peak of an [iceberg](../rulebook/iceberg-orders.md) order, in whole lots, at most `OrderQty` (IC-001). `0`, nothing shown, asks for the [large-in-scale waiver](../rulebook/pre-trade-transparency-waivers.md) (PW-001): a limit order, Day or GTC, that rests hidden if worth at least the instrument's threshold, `Price` × `OrderQty` (PW-002); refused `NOT_LARGE_IN_SCALE` otherwise, but only once it is a valid hidden order: `MaxFloor=0` on an IOC or FOK order is rejected `INVALID_DISPLAY_QUANTITY`, and a price or quantity that is not positive with the engine's reason, whatever its value. Before phase 7f, `MaxFloor=0` was taken as a fully visible order |
 | 60 | TransactTime | Required by FIX; the venue's own timestamp is authoritative |
 | 453 | NoPartyIDs | Optional: the executing trader, from a member's own session (see Executing trader) |
 
@@ -209,6 +209,12 @@ the stop's owner, as its own, even though another member's order caused the trig
 Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals before the engine carry
 `OrderID=NONE` and were not journaled.
 
+`NOT_LARGE_IN_SCALE` (PW-002) is checked after the reasons above that need no instrument: a hidden order (`MaxFloor=0`)
+that is IOC or FOK is rejected `INVALID_DISPLAY_QUANTITY`, and one whose price or quantity is not positive
+`INVALID_PRICE` or `INVALID_QUANTITY`, by the engine, whatever its value. It is checked before the instrument, so before
+the trading phase and the member's suspension: a hidden order below the threshold gets `NOT_LARGE_IN_SCALE`, not
+`NOT_ALLOWED_IN_PHASE` or `MEMBER_SUSPENDED`.
+
 ### OrderCancelReject (`35=9`)
 
 `434 CxlRejResponseTo` is `1` for a cancel request and `2` for a cancel/replace request, and
@@ -223,7 +229,7 @@ Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals be
 | `99` Other | Refused by the venue (overload, halt, shutdown) | `OVERLOADED`, `HALTED`, `STOPPED` |
 | `99` Other | Parties that do not name a trader the session may act for (MB-009) | `UNKNOWN_TRADER`, `TRADER_NOT_ALLOWED`, `INVALID_PARTIES` |
 | `99` Other | Replace only: the member's or the trader's message rate or order-to-trade ratio (OE-008, OE-009, OE-011), an instrument it is restricted from (RK-007), or its or its trader's credit limit (RK-008, RK-014), or a suspended session (RK-015); cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `SESSION_SUSPENDED` |
-| `99` Other | Replace only: a hidden order that would no longer be large in scale (PW-003); the order is unchanged | `NOT_LARGE_IN_SCALE` |
+| `99` Other | Replace only: a hidden order that would no longer be large in scale (PW-003); the order is unchanged. Checked after the engine's phase and validation: a replace in the `CLOSED` phase gets `NOT_ALLOWED_IN_PHASE`, and invalid new values their own reason (last row) | `NOT_LARGE_IN_SCALE` |
 | `99` Other | Replace only: invalid new values, or refused by the engine (OT-005); the order is unchanged | `QUANTITY_NOT_ABOVE_FILLED`, `FRACTIONAL_QUANTITY`, `OFF_TICK_PRICE`, `ONLY_LIMIT_PRICE_AND_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `POST_ONLY_WOULD_TRADE` |
 
 A ClOrdID used by a refused cancel or replace request stays used. A cancel or replace whose journal
@@ -251,6 +257,12 @@ orders. Every ExecutionReport sent to any member is copied to each drop copy ses
 
 The body is identical to the member's report. Any application message a drop copy session sends is
 answered with a `BusinessMessageReject`, reason `6` (Not authorized) (DC-002).
+
+Drop copy sessions are venue-wide: each receives every member's reports, not one member's. They are for the
+operator and the clearing house only, and must never be provisioned for a member: they carry every member's orders,
+including those hidden under the large-in-scale waiver (PW-001), from entry, through amendments and fills, to
+cancellation, which no member may see of another (PW-006). A member's own risk systems read its own sessions'
+reports instead.
 
 ## Current limitations
 
