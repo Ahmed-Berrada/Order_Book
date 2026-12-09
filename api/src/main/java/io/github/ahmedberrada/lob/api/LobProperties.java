@@ -152,10 +152,14 @@ public record LobProperties(
      * @param currency     the currency of its prices and thresholds (ISO 4217)
      * @param largeInScale its thresholds, lowest first: from the instrument's band of average daily turnover in RTS 1
      *                     Annex II Table 4, as the operator reads it; none, every trade published at once (TT-004)
+     * @param largeInScaleOrder the smallest value, in that currency, of an order that may rest hidden under the
+     *                     large-in-scale waiver: from the same band in RTS 1 Annex II Table 1, as the operator reads
+     *                     it; left out, no order may be hidden (PW-002)
      */
     public record InstrumentTransparencyProperties(@NotBlank String symbol, String isin,
             @DefaultValue("EUR") @NotBlank String currency,
-            @DefaultValue List<@Valid LargeInScaleProperties> largeInScale) {
+            @DefaultValue List<@Valid LargeInScaleProperties> largeInScale,
+            @Positive BigDecimal largeInScaleOrder) {
 
         io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency settings() {
             return new io.github.ahmedberrada.lob.marketdata.transparency.InstrumentTransparency(symbol, isin,
@@ -666,7 +670,14 @@ public record LobProperties(
         return ids;
     }
 
+    /** The listed instruments, each with its large-in-scale order threshold, if configured (PW-002). */
     List<InstrumentConfig> instrumentConfigs() {
-        return instruments.stream().map(InstrumentProperties::toConfig).toList();
+        java.util.Map<String, BigDecimal> thresholds = new java.util.HashMap<>();
+        for (InstrumentTransparencyProperties instrument : transparency.instruments()) {
+            if (instrument.largeInScaleOrder() != null) {
+                thresholds.put(instrument.symbol(), instrument.largeInScaleOrder());
+            }
+        }
+        return instruments.stream().map(i -> i.toConfig().withLargeInScaleOrder(thresholds.get(i.symbol()))).toList();
     }
 }
