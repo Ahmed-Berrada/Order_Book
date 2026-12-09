@@ -47,6 +47,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import quickfix.Application;
 import quickfix.FieldNotFound;
+import quickfix.Group;
 import quickfix.Message;
 import quickfix.RejectLogon;
 import quickfix.Responder;
@@ -74,7 +75,11 @@ import quickfix.field.OrdStatus;
 import quickfix.field.OrdType;
 import quickfix.field.OrderID;
 import quickfix.field.OrderQty;
+import quickfix.field.NoPartyIDs;
 import quickfix.field.OrigClOrdID;
+import quickfix.field.PartyID;
+import quickfix.field.PartyIDSource;
+import quickfix.field.PartyRole;
 import quickfix.field.Password;
 import quickfix.field.Price;
 import quickfix.field.RefMsgType;
@@ -109,6 +114,13 @@ final class FixApplication implements Application, EventListener {
 
     /** Why a suspended session's orders, replaces and Logon are refused, and why it is logged out (RK-015). */
     static final String SESSION_SUSPENDED = "SESSION_SUSPENDED";
+
+    /** Why a request naming a trader its member does not have is refused (MB-009). */
+    static final String UNKNOWN_TRADER = "UNKNOWN_TRADER";
+    /** Why a trader's session naming another trader is refused (MB-009). */
+    static final String TRADER_NOT_ALLOWED = "TRADER_NOT_ALLOWED";
+    /** Why Parties naming the executing trader other than once, by a proprietary code, are refused (MB-009). */
+    static final String INVALID_PARTIES = "INVALID_PARTIES";
 
     /** The Text of the reports of orders cancelled because their session disconnected (RK-016). */
     static final String CANCEL_ON_DISCONNECT = "CANCEL_ON_DISCONNECT";
@@ -145,9 +157,26 @@ final class FixApplication implements Application, EventListener {
     private record DisconnectContext(SessionID session) {
     }
 
-    /** Attached to a NewOrderSingle's command, so its events can be reported to its sender. */
+    /** Whether a member has a trader its own sessions may name (MB-009); none until configured. */
+    private volatile java.util.function.BiPredicate<Long, Long> tradersOfMembers = (member, trader) -> false;
+
+    /**
+     * Attached to a NewOrderSingle's command, so its events can be reported to its sender: the trader it is for, and
+     * the one its Parties named, if any (MB-009).
+     */
     private record NewOrderContext(SessionID session, String clOrdId, InstrumentConfig instrument, char side,
-            long lots) {
+            long lots, long trader, Long executingTrader) {
+    }
+
+    /** Who a request acts for (MB-009): the trader, and the trader its Parties named, or null if none. */
+    private record Acting(long trader, Long named) {
+    }
+
+    /** Parties a request may not carry (MB-009); the message is the reason, sent in Text. */
+    private static final class PartiesRefused extends Exception {
+        PartiesRefused(String reason) {
+            super(reason, null, false, false);
+        }
     }
 
     /** Attached to an OrderCancelRequest's command: the request's ClOrdID and the order it targets. */
@@ -220,6 +249,52 @@ final class FixApplication implements Application, EventListener {
     /** The gateway is stopping: the logouts that follow cancel nothing, and pending cancels are dropped (RK-016). */
     void close() {
         disconnects.close();
+    }
+
+    /** The traders a member's own sessions may name in an order's Parties (MB-009). Called before the acceptor starts. */
+    void namedTraders(java.util.function.BiPredicate<Long, Long> traderOfMember) {
+        this.tradersOfMembers = traderOfMember;
+    }
+
+    /**
+     * Who a NewOrderSingle, OrderCancelRequest or OrderCancelReplaceRequest acts for (MB-009). Without a party of role
+     * 12, executing trader, the session's own trader. With one, by a proprietary code ({@code 447=D}) that is the
+     * trader ID: from a member's own session, that trader of its member, which must be configured; from a trader's
+     * session, only its own trader. Parties of other roles are ignored.
+     */
+    private Acting acting(Message request, SessionID session) throws FieldNotFound, PartiesRefused {
+        long own = traderOf(session);
+        if (!request.isSetField(NoPartyIDs.FIELD)) {
+            return new Acting(own, null);
+        }
+        String named = null;
+        for (Group party : request.getGroups(NoPartyIDs.FIELD)) {
+            if (!party.isSetField(PartyRole.FIELD) || party.getInt(PartyRole.FIELD) != PartyRole.EXECUTING_TRADER) {
+                continue;
+            }
+            if (named != null || !party.isSetField(PartyIDSource.FIELD) || !party.isSetField(PartyID.FIELD)
+                    || party.getChar(PartyIDSource.FIELD) != PartyIDSource.PROPRIETARY) {
+                throw new PartiesRefused(INVALID_PARTIES);
+            }
+            named = party.getString(PartyID.FIELD);
+        }
+        if (named == null) {
+            return new Acting(own, null);
+        }
+        long trader;
+        try {
+            trader = Long.parseLong(named);
+        } catch (NumberFormatException e) {
+            throw new PartiesRefused(own == 0 ? UNKNOWN_TRADER : TRADER_NOT_ALLOWED);
+        }
+        if (own != 0) {
+            if (trader != own) {
+                throw new PartiesRefused(TRADER_NOT_ALLOWED);
+            }
+        } else if (!tradersOfMembers.test(memberOf(session), trader)) {
+            throw new PartiesRefused(UNKNOWN_TRADER);
+        }
+        return new Acting(trader, trader);
     }
 
     /** From now on, a Logon's connection must present a certificate naming its CompID (AC-013). */
@@ -407,10 +482,18 @@ final class FixApplication implements Application, EventListener {
             refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.OTHER, SESSION_SUSPENDED, true);
             return;
         }
+        Acting acting;
+        try {
+            acting = acting(order, session);                           // MB-009
+        } catch (PartiesRefused e) {
+            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.OTHER, e.getMessage(), true);
+            return;
+        }
+        Long party = acting.named();
         Optional<String> unsupported = unsupported(order, side);
         if (unsupported.isPresent()) {
             refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.UNSUPPORTED_ORDER_CHARACTERISTIC,
-                    unsupported.get(), true);
+                    unsupported.get(), party);
             return;
         }
         long lots;
@@ -420,12 +503,13 @@ final class FixApplication implements Application, EventListener {
                 order.getDecimal(MaxFloor.FIELD).longValueExact();
             }
         } catch (ArithmeticException e) {
-            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.INCORRECT_QUANTITY, "FRACTIONAL_QUANTITY", true);
+            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.INCORRECT_QUANTITY, "FRACTIONAL_QUANTITY",
+                    party);
             return;
         }
         Optional<InstrumentConfig> instrument = service.instrument(symbol);
         if (instrument.isEmpty()) {
-            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.UNKNOWN_SYMBOL, "UNKNOWN_INSTRUMENT", true);
+            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.UNKNOWN_SYMBOL, "UNKNOWN_INSTRUMENT", party);
             return;
         }
         Command command;
@@ -433,13 +517,14 @@ final class FixApplication implements Application, EventListener {
             command = toCommand(order, instrument.get(), side, lots,
                     selfTrade.getOrDefault(session, SelfTradeInstruction.NONE));
         } catch (RequestRefusedException e) {
-            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.OTHER, e.reason().name(), true);
+            refuse(session, clOrdId, symbol, side, quantity, OrdRejReason.OTHER, e.reason().name(), party);
             return;
         }
-        NewOrderContext context = new NewOrderContext(session, clOrdId, instrument.get(), side, lots);
-        service.submit(symbol, command, memberOf(session), traderOf(session), context).whenComplete((batch, failure) -> {
+        NewOrderContext context = new NewOrderContext(session, clOrdId, instrument.get(), side, lots, acting.trader(),
+                party);
+        service.submit(symbol, command, memberOf(session), acting.trader(), context).whenComplete((batch, failure) -> {
             if (failure != null) {
-                onFailure(unwrap(failure), session, clOrdId, symbol, side, quantity);
+                onFailure(unwrap(failure), session, clOrdId, symbol, side, quantity, party);
             }
         });
     }
@@ -458,6 +543,13 @@ final class FixApplication implements Application, EventListener {
             return;
         }
         registry.refused(session, clOrdId);           // a cancel request never becomes an order
+        Acting acting;
+        try {
+            acting = acting(request, session);                         // MB-009
+        } catch (PartiesRefused e) {
+            rejectCancel(session, null, clOrdId, origClOrdId, CxlRejReason.OTHER, e.getMessage());
+            return;
+        }
         OrderRegistry.Slot slot = registry.slot(session, origClOrdId);
         if (slot != null && slot.isPending()) {
             rejectCancel(session, null, clOrdId, origClOrdId, CxlRejReason.ORDER_ALREADY_IN_PENDING_CANCEL_OR_PENDING_REPLACE_STATUS, "PENDING");
@@ -466,12 +558,13 @@ final class FixApplication implements Application, EventListener {
         FixOrder order = slot == null ? null : slot.order();
         if (order == null || order.ordStatus() == OrdStatus.REJECTED
                 || !order.instrument.symbol().equals(request.getString(Symbol.FIELD))
-                || order.side != request.getChar(Side.FIELD)) {
+                || order.side != request.getChar(Side.FIELD)
+                || !mayAct(acting, order)) {
             rejectCancel(session, order, clOrdId, origClOrdId, CxlRejReason.UNKNOWN_ORDER, "UNKNOWN_ORDER");
             return;
         }
         service.submit(order.instrument.symbol(), new CancelOrder(order.orderId), memberOf(session),
-                traderOf(session), new CancelContext(clOrdId, order))
+                acting.trader(), new CancelContext(clOrdId, order))
                 .whenComplete((batch, failure) -> {
                     if (failure instanceof Throwable f && unwrap(f) instanceof RequestRefusedException refused) {
                         rejectCancel(session, order, clOrdId, origClOrdId, CxlRejReason.OTHER, refused.reason().name());
@@ -480,6 +573,14 @@ final class FixApplication implements Application, EventListener {
                         report(ExecutionReports.pendingCancel(order, clOrdId), session);
                     }
                 });
+    }
+
+    /**
+     * MB-007 in the gateway (MB-009): a request naming a trader reaches only that trader's orders, as the trader's own
+     * would; another trader's order is unknown to it. Trader 0 reaches all its session's.
+     */
+    private static boolean mayAct(Acting acting, FixOrder order) {
+        return acting.trader() == 0 || acting.trader() == order.traderId;
     }
 
     private void rejectCancel(SessionID session, FixOrder order, String clOrdId, String origClOrdId, int reason,
@@ -507,6 +608,13 @@ final class FixApplication implements Application, EventListener {
             refuseReplace(session, null, clOrdId, origClOrdId, CxlRejReason.OTHER, SESSION_SUSPENDED);
             return;
         }
+        Acting acting;
+        try {
+            acting = acting(request, session);                         // MB-009
+        } catch (PartiesRefused e) {
+            refuseReplace(session, null, clOrdId, origClOrdId, CxlRejReason.OTHER, e.getMessage());
+            return;
+        }
         OrderRegistry.Slot slot = registry.slot(session, origClOrdId);
         if (slot != null && slot.isPending()) {
             refuseReplace(session, null, clOrdId, origClOrdId,
@@ -516,7 +624,8 @@ final class FixApplication implements Application, EventListener {
         FixOrder order = slot == null ? null : slot.order();
         if (order == null || order.ordStatus() == OrdStatus.REJECTED
                 || !order.instrument.symbol().equals(request.getString(Symbol.FIELD))
-                || order.side != request.getChar(Side.FIELD)) {
+                || order.side != request.getChar(Side.FIELD)
+                || !mayAct(acting, order)) {
             refuseReplace(session, order, clOrdId, origClOrdId, CxlRejReason.UNKNOWN_ORDER, "UNKNOWN_ORDER");
             return;
         }
@@ -541,7 +650,7 @@ final class FixApplication implements Application, EventListener {
             return;
         }
         service.submit(order.instrument.symbol(), new ReplaceOrder(order.orderId, ticks, remaining),
-                        memberOf(session), traderOf(session), new ReplaceContext(clOrdId, origClOrdId, order))
+                        memberOf(session), acting.trader(), new ReplaceContext(clOrdId, origClOrdId, order))
                 .whenComplete((batch, failure) -> {
                     if (failure instanceof Throwable f && unwrap(f) instanceof RequestRefusedException refused) {
                         refuseReplace(session, order, clOrdId, origClOrdId, CxlRejReason.OTHER,
@@ -675,14 +784,14 @@ final class FixApplication implements Application, EventListener {
                 case VolatilityInterruption e -> interrupted = true;
                 case OrderRejected e when context instanceof NewOrderContext c -> {
                     taker = new FixOrder(c.session(), c.clOrdId(), c.instrument(), c.side(), e.orderId(), c.lots(),
-                            OrdStatus.REJECTED);
+                            OrdStatus.REJECTED, c.trader(), c.executingTrader());
                     registry.created(taker);
                     report(ExecutionReports.engineRejection(taker, e.sequence(), time,
                             ordRejReason(e.reason()), e.reason().name()), taker.session);
                 }
                 case OrderAccepted e when context instanceof NewOrderContext c -> {
                     taker = new FixOrder(c.session(), c.clOrdId(), c.instrument(), c.side(), e.orderId(), c.lots(),
-                            OrdStatus.NEW);
+                            OrdStatus.NEW, c.trader(), c.executingTrader());
                     registry.created(taker);
                     report(ExecutionReports.of(taker, ExecType.NEW, e.sequence(), time), taker.session);
                 }
@@ -859,7 +968,7 @@ final class FixApplication implements Application, EventListener {
 
     /** The command never produced events: refused before the engine, or its outcome is unknown. */
     private void onFailure(Throwable failure, SessionID session, String clOrdId, String symbol, char side,
-            BigDecimal quantity) {
+            BigDecimal quantity, Long party) {
         if (failure instanceof RequestRefusedException refused) {
             int reason = switch (refused.reason()) {
                 case UNKNOWN_INSTRUMENT -> OrdRejReason.UNKNOWN_SYMBOL;
@@ -867,13 +976,25 @@ final class FixApplication implements Application, EventListener {
                 case OFF_TICK_PRICE, OVERLOADED, HALTED, THROTTLED, ORDER_TO_TRADE_LIMIT, RESTRICTED, CREDIT_LIMIT ->
                         OrdRejReason.OTHER;
             };
-            refuse(session, clOrdId, symbol, side, quantity, reason, refused.reason().name(), true);
+            refuse(session, clOrdId, symbol, side, quantity, reason, refused.reason().name(), party);
         } else {
             // ADR-0006 §5: the order may exist, so it must not be reported as rejected.
             LOG.error("Outcome unknown for {} {} on {}", session, clOrdId, symbol, failure);
-            report(ExecutionReports.withoutOrder(ExecType.PENDING_NEW, clOrdId, symbol, side, quantity, null,
-                    "OUTCOME_UNKNOWN"), session);
+            report(echo(ExecutionReports.withoutOrder(ExecType.PENDING_NEW, clOrdId, symbol, side, quantity, null,
+                    "OUTCOME_UNKNOWN"), party), session);
         }
+    }
+
+    /** A refusal of an order whose Parties named a trader, echoing it (MB-009). */
+    private void refuse(SessionID session, String clOrdId, String symbol, char side, BigDecimal quantity,
+            int reason, String text, Long party) {
+        registry.refused(session, clOrdId);
+        report(echo(ExecutionReports.withoutOrder(ExecType.REJECTED, clOrdId, symbol, side, quantity, reason, text),
+                party), session);
+    }
+
+    private static quickfix.fix44.ExecutionReport echo(quickfix.fix44.ExecutionReport report, Long party) {
+        return party == null ? report : ExecutionReports.withExecutingTrader(report, party);
     }
 
     private void refuse(SessionID session, String clOrdId, String symbol, char side, BigDecimal quantity,

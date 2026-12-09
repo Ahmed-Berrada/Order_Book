@@ -29,11 +29,13 @@ import java.util.Set;
  *                        other session is trader 0, the member itself. One session per trader
  * @param cancelOnDisconnect the member sessions whose party's orders are cancelled when they disconnect and do not log
  *                        on again within a grace period (RK-016); any other session's orders stay in the book
+ * @param memberTraders   the configured traders of each configured member, which its own sessions may name order by
+ *                        order (MB-009), besides those that have a session of their own
  */
 public record FixGatewayConfig(
         String bindAddress, int port, String senderCompId, List<String> memberCompIds, List<String> dropCopyCompIds,
         Path storeDirectory, SelfTradeMode selfTradeMode, Map<String, Long> memberIds, Map<String, Long> traderIds,
-        Map<String, CancelOnDisconnect> cancelOnDisconnect) {
+        Map<String, CancelOnDisconnect> cancelOnDisconnect, Map<Long, Set<Long>> memberTraders) {
 
     /**
      * Cancel on disconnect for one session (RK-016). The scope names what is cancelled, and must be the session's own:
@@ -68,13 +70,34 @@ public record FixGatewayConfig(
             List<String> dropCopyCompIds, Path storeDirectory, SelfTradeMode selfTradeMode,
             Map<String, Long> memberIds, Map<String, Long> traderIds) {
         this(bindAddress, port, senderCompId, memberCompIds, dropCopyCompIds, storeDirectory, selfTradeMode,
-                memberIds, traderIds, Map.of());
+                memberIds, traderIds, Map.of(), Map.of());
     }
 
     /** This configuration, with cancel on disconnect for the sessions given (RK-016). */
     public FixGatewayConfig withCancelOnDisconnect(Map<String, CancelOnDisconnect> sessions) {
         return new FixGatewayConfig(bindAddress, port, senderCompId, memberCompIds, dropCopyCompIds, storeDirectory,
-                selfTradeMode, memberIds, traderIds, sessions);
+                selfTradeMode, memberIds, traderIds, sessions, memberTraders);
+    }
+
+    /** This configuration, with the configured traders of each member, which its sessions may name (MB-009). */
+    public FixGatewayConfig withTraders(Map<Long, Set<Long>> traders) {
+        return new FixGatewayConfig(bindAddress, port, senderCompId, memberCompIds, dropCopyCompIds, storeDirectory,
+                selfTradeMode, memberIds, traderIds, cancelOnDisconnect, traders);
+    }
+
+    /**
+     * Whether a member's own session may name a trader in an order's Parties (MB-009): a configured trader of its
+     * configured member, or the trader of one of the member's sessions.
+     */
+    public boolean isTraderOf(long memberId, long traderId) {
+        if (traderId <= 0) {
+            return false;
+        }
+        if (memberTraders.getOrDefault(memberId, Set.of()).contains(traderId)) {
+            return true;
+        }
+        return traderIds.entrySet().stream().anyMatch(session -> session.getValue() == traderId
+                && memberIds.getOrDefault(session.getKey(), -1L) == memberId);
     }
 
     /** Every session acts for its member itself, trader 0. */
@@ -132,6 +155,9 @@ public record FixGatewayConfig(
         memberIds = Map.copyOf(memberIds);
         traderIds = Map.copyOf(traderIds);
         cancelOnDisconnect = Map.copyOf(cancelOnDisconnect);
+        Map<Long, Set<Long>> traders = new java.util.HashMap<>();
+        memberTraders.forEach((member, ids) -> traders.put(member, Set.copyOf(ids)));
+        memberTraders = Map.copyOf(traders);
         Objects.requireNonNull(senderCompId, "senderCompId");
         Objects.requireNonNull(storeDirectory, "storeDirectory");
         Objects.requireNonNull(selfTradeMode, "selfTradeMode");

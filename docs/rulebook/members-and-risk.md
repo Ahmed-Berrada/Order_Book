@@ -151,6 +151,26 @@ Trader `0` may cancel and replace all its member's orders, and member `0` any or
 **MB-008: Trader state.** Traders' limits, suspensions and net positions are part of the engine's state; a snapshot
 restores them (RS-010), listed by member then trader ID, and lists only traders that have one of them.
 
+**MB-009: Trader per order on a member's session.** A member's own FIX session, trader `0`, may name the trader an
+order is for in its Parties block (`453`), with one party of role `452=12` (executing trader), source `447=D`
+(proprietary) and the trader ID as `448`. The trader must be configured under the session's member
+(`lob.members[i].traders`), with or without a session of its own. A NewOrderSingle naming it is processed for that
+trader (MB-005): checked against the trader's limits and suspension (RK-010), its throttles (OE-011) and its credit limit
+(RK-014), attributed to it (MB-006) and recorded with it. An OrderCancelRequest or OrderCancelReplaceRequest naming it is
+processed for that trader and reaches only that trader's orders (MB-007): another's is refused as unknown. A request
+naming no trader acts for the member itself, as before. Every execution report of an order that named a trader repeats
+its Parties block, its refusals included. Refused before the instrument, and so neither journaled nor counted by the
+throttles, with:
+
+| Text | When |
+|---|---|
+| `UNKNOWN_TRADER` | from a member's own session, a trader ID that is not a positive number naming a configured trader of its member |
+| `TRADER_NOT_ALLOWED` | from a trader's session, a trader other than its own; naming its own changes nothing but the echo |
+| `INVALID_PARTIES` | more than one party of role `12`, or one whose source is not `D` |
+
+Parties of other roles are ignored. An OrderMassCancelRequest has no Parties block in FIX 4.4: from a member's own
+session it cancels all the member's orders (RK-006), those it entered for its traders included.
+
 **RK-009: Trader limits.** A trader other than `0` has its own limits, set by the
 `SetTraderLimits(member, trader, limits)` command, which emits `TraderLimitsChanged(member, trader, limits)`. They are
 the five limits of RK-001, each with `0` meaning "none", reckoned over the trader's own open orders and net position
@@ -208,11 +228,12 @@ taken effect, before the session is logged out, is refused with `SESSION_SUSPEND
 cancels and mass cancels are still processed. An order or replace the gateway was already submitting when the suspension
 took effect is not held back: a trader's session's reaches its instrument before the trader's suspension, which cancels
 it, or after, which refuses it; the member's own session's may still be accepted after the request returns. The venue's
-journal records who entered an order, member and trader, not through which session, and each trader has exactly one
-session (ADR-0027 §6), so what is cancelled is what that session's principal, member and trader, owns:
+journal records who entered an order, member and trader, not through which session, and each trader has at most one
+session of its own (ADR-0027 §6), so what is cancelled is what that session's principal, member and trader, owns:
 - the session of a trader other than `0` also suspends that trader in every instrument (RK-012): all its open orders,
   entered over FIX or REST, are cancelled with `KILL_SWITCH`, and its new orders over REST are refused with
-  `TRADER_SUSPENDED` too;
+  `TRADER_SUSPENDED` too. The orders its member's own session entered for it (MB-009) are its own: they are cancelled,
+  and new ones naming it are refused with `TRADER_SUSPENDED`;
 - the member's own session, trader `0`, cancels nothing: its orders cannot be told apart from those the member itself
   enters over REST. The operator cancels them with the member's mass cancel (RK-006) or its kill switch (RK-004).
 

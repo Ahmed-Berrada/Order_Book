@@ -22,6 +22,9 @@ import quickfix.field.OrdStatus;
 import quickfix.field.OrderID;
 import quickfix.field.OrderQty;
 import quickfix.field.OrigClOrdID;
+import quickfix.field.PartyID;
+import quickfix.field.PartyIDSource;
+import quickfix.field.PartyRole;
 import quickfix.field.Price;
 import quickfix.field.Side;
 import quickfix.field.Symbol;
@@ -57,6 +60,22 @@ final class ExecutionReports {
         report.setDecimal(CumQty.FIELD, BigDecimal.valueOf(order.cumulativeQuantity()));
         report.setDecimal(LeavesQty.FIELD, BigDecimal.valueOf(order.leavesQuantity()));
         report.setDecimal(AvgPx.FIELD, order.averagePrice());
+        if (order.executingTrader != null) {
+            withExecutingTrader(report, order.executingTrader);
+        }
+        return report;
+    }
+
+    /**
+     * Echoes the trader an order named (MB-009): a Parties block with one party, PartyID the trader, PartyIDSource
+     * {@code D} (proprietary) and PartyRole {@code 12} (executing trader).
+     */
+    static ExecutionReport withExecutingTrader(ExecutionReport report, long traderId) {
+        ExecutionReport.NoPartyIDs party = new ExecutionReport.NoPartyIDs();
+        party.setString(PartyID.FIELD, Long.toString(traderId));
+        party.setChar(PartyIDSource.FIELD, PartyIDSource.PROPRIETARY);
+        party.setInt(PartyRole.FIELD, PartyRole.EXECUTING_TRADER);
+        report.addGroup(party);
         return report;
     }
 
