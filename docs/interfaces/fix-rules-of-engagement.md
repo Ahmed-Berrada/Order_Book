@@ -48,7 +48,7 @@ party:
 | Tag | Field | Value |
 |---|---|---|
 | 453 | NoPartyIDs | `1`, or more if parties of other roles, which the venue ignores, are sent too |
-| 448 | PartyID | the trader ID, a positive number unique within the member |
+| 448 | PartyID | the trader ID, a positive number unique within the member, in its canonical decimal form: no sign, no leading zero (`7`, not `07` or `+7`, which are refused) |
 | 447 | PartyIDSource | `D` Proprietary / custom code |
 | 452 | PartyRole | `12` Executing trader |
 
@@ -61,8 +61,8 @@ and unsolicited reports included. A trader's session may send the block naming i
 
 | Refusal | Text (58) |
 |---|---|
-| From a member's own session, a PartyID that is not a configured trader of the member | `UNKNOWN_TRADER` |
-| From a trader's session, a trader other than its own | `TRADER_NOT_ALLOWED` |
+| From a member's own session, a PartyID that is not a configured trader of the member, or not in canonical form | `UNKNOWN_TRADER` |
+| From a trader's session, a trader other than its own, or its own not in canonical form | `TRADER_NOT_ALLOWED` |
 | Two parties of role `12`, or one whose source is not `D` | `INVALID_PARTIES` |
 
 A NewOrderSingle is refused with `OrdRejReason=99` and `OrderID=NONE`, a cancel or replace request with an

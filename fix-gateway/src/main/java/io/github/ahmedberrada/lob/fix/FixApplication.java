@@ -264,8 +264,9 @@ final class FixApplication implements Application, EventListener {
     /**
      * Who a NewOrderSingle, OrderCancelRequest or OrderCancelReplaceRequest acts for (MB-009). Without a party of role
      * 12, executing trader, the session's own trader. With one, by a proprietary code ({@code 447=D}) that is the
-     * trader ID: from a member's own session, that trader of its member, which must be configured; from a trader's
-     * session, only its own trader. Parties of other roles are ignored.
+     * trader ID in its canonical decimal form, without sign or leading zero, as it is echoed: from a member's own
+     * session, that trader of its member, which must be configured; from a trader's session, only its own trader.
+     * Parties of other roles are ignored.
      */
     private Acting acting(Message request, SessionID session) throws FieldNotFound, PartiesRefused {
         long own = traderOf(session);
@@ -290,6 +291,9 @@ final class FixApplication implements Application, EventListener {
         try {
             trader = Long.parseLong(named);
         } catch (NumberFormatException e) {
+            trader = -1;
+        }
+        if (!named.equals(Long.toString(trader))) {        // only the canonical form: 07 or +7 would echo as 7
             throw new PartiesRefused(own == 0 ? UNKNOWN_TRADER : TRADER_NOT_ALLOWED);
         }
         if (own != 0) {

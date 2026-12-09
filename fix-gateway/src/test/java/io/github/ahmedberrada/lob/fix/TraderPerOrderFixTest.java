@@ -256,4 +256,20 @@ class TraderPerOrderFixTest {
         assertThat(field(alpha.next(naming(bid("B-5", "5"), 9)), ExecType.FIELD)).as("925 fits").isEqualTo("0");
         assertThat(field(alpha.next(bid("B-6", "10")), ExecType.FIELD)).as("the member has no limit").isEqualTo("0");
     }
+
+    @Test
+    @Rulebook("MB-009")
+    void aTraderIdNotInItsCanonicalFormIsRefusedRatherThanEchoedDifferently() throws Exception {
+        for (String notCanonical : List.of("07", "+7", "-0")) {
+            assertRejected(alpha.next(naming(bid("M-" + notCanonical, "5"), notCanonical,
+                    PartyIDSource.PROPRIETARY, PartyRole.EXECUTING_TRADER)), "UNKNOWN_TRADER");
+        }
+        assertRejected(trader7.next(naming(bid("T-1", "5"), "07", PartyIDSource.PROPRIETARY,
+                PartyRole.EXECUTING_TRADER)), "TRADER_NOT_ALLOWED");
+        Message canonical = alpha.next(naming(bid("B-1", "5"), "7", PartyIDSource.PROPRIETARY,
+                PartyRole.EXECUTING_TRADER));
+        assertThat(field(canonical, ExecType.FIELD)).isEqualTo("0");
+        assertThat(executingTrader(canonical)).as("echoed exactly as sent").isEqualTo("7");
+        assertThat(service.book("AAPL", 5).join().bids()).hasSize(1);
+    }
 }
