@@ -15,6 +15,7 @@ specified in the [rulebook](../rulebook/); this document only covers the protoco
 | Resend | Standard `ResendRequest` / `SequenceReset`. Messages sent while a member is disconnected (for example fills of its resting orders) are delivered by resend after it logs on again |
 | Authentication | The Logon must carry a `Password` (tag 554) matching the hash configured for the session's CompID (`lob.fix.passwords`, AC-007); otherwise the Logon is rejected and the connection closed. After 5 failed Logons in a row for a CompID from one address, its Logons from that address are rejected for a minute whatever the password (AC-009); both numbers are the venue's defaults. The acceptor listens on `127.0.0.1` unless `lob.fix.bind-address` opens it, and then only over TLS 1.2 or 1.3 (`lob.fix.tls.*`, AC-010); with `lob.fix.tls.need-client-auth`, the connection must also present a certificate from a CA in the venue's trust store (mutual TLS, AC-011), whose one common name (`CN`) is the session's CompID (AC-013, unless `lob.fix.tls.bind-certificate-to-comp-id=false`) |
 | Session kill switch | The operator may suspend a session (RK-015): it is sent a `Logout` with `Text=SESSION_SUSPENDED` and disconnected, and its Logons are rejected until it is resumed. A trader's session also suspends its trader, whose open orders are cancelled (`Text=KILL_SWITCH`, delivered by resend at the next logon); the member's own session cancels nothing |
+| Cancel on disconnect | Off unless configured for the session (RK-016, `lob.fix.cancel-on-disconnect`). A session configured for it that is disconnected, by its Logout, a dropped connection, a heartbeat timeout (no message for 2.4 heartbeat intervals) or a Logout the venue sends for a session-level fault of the counterparty (a sequence number too low, an unanswered test request), and does not log on again within its grace period (`5s` by default, `0s` at once) has its party's open orders and parked stops cancelled in every instrument: a trader's session its trader's (scope `TRADER`), the member's own session all its member's, its traders' and REST orders included (scope `MEMBER`). Each order is reported `150=4` with `Text=CANCEL_ON_DISCONNECT`, delivered by resend at the next logon. Logging on within the grace period cancels nothing. Only the venue's session kill switch (RK-015), even if the session is resumed before its logout completes, and the venue stopping log a session out without cancelling on disconnect |
 | Validation | Messages are checked against the FIX 4.4 data dictionary; a malformed message gets a session `Reject` (`35=3`). A field the venue requires but FIX 4.4 makes optional, such as `OrderQty`, gets a `BusinessMessageReject` with reason `5`, naming the field in `Text` |
 
 Unsupported application messages get a `BusinessMessageReject` (`35=j`).
@@ -36,11 +37,43 @@ Unsupported application messages get a `BusinessMessageReject` (`35=j`).
 | 18 | ExecInst | Optional, limit orders only: `6` Participate don't initiate, i.e. post-only (OT-004). Other values are refused |
 | 111 | MaxFloor | Optional, limit GTC orders only: the peak of an [iceberg](../rulebook/iceberg-orders.md) order, in whole lots, at most `OrderQty` (IC-001) |
 | 60 | TransactTime | Required by FIX; the venue's own timestamp is authoritative |
+| 453 | NoPartyIDs | Optional: the executing trader, from a member's own session (see Executing trader) |
+
+### Executing trader (Parties, `453`)
+
+A member's own session may enter each order for one of the member's traders (MB-009), configured under the member in
+`lob.members[i].traders`, whether or not the trader has a session of its own. The order carries a Parties block with one
+party:
+
+| Tag | Field | Value |
+|---|---|---|
+| 453 | NoPartyIDs | `1`, or more if parties of other roles, which the venue ignores, are sent too |
+| 448 | PartyID | the trader ID, a positive number unique within the member, in its canonical decimal form: no sign, no leading zero (`7`, not `07` or `+7`, which are refused) |
+| 447 | PartyIDSource | `D` Proprietary / custom code |
+| 452 | PartyRole | `12` Executing trader |
+
+The order is then the trader's, as if its own session had sent it: checked against the trader's limits, suspension,
+throttles and credit limit after the member's, and attributed to it in trades and order records. An OrderCancelRequest
+or OrderCancelReplaceRequest with the same block acts for that trader and reaches only its orders: another trader's order
+is unknown to it (`CxlRejReason=1`). Without a block, a request acts for the member itself, trader `0`, which reaches all
+the member's orders sent on the session. Every ExecutionReport of an order entered with a block repeats it, rejections
+and unsolicited reports included. A trader's session may send the block naming its own trader only.
+
+| Refusal | Text (58) |
+|---|---|
+| From a member's own session, a PartyID that is not a configured trader of the member, or not in canonical form | `UNKNOWN_TRADER` |
+| From a trader's session, a trader other than its own, or its own not in canonical form | `TRADER_NOT_ALLOWED` |
+| Two parties of role `12`, or one whose source is not `D` | `INVALID_PARTIES` |
+
+A NewOrderSingle is refused with `OrdRejReason=99` and `OrderID=NONE`, a cancel or replace request with an
+OrderCancelReject, `CxlRejReason=99`. FIX 4.4's OrderMassCancelRequest has no Parties block: from a member's own session
+it cancels all the member's orders, including those entered for its traders. OrderStatusRequest's Parties are ignored.
 
 ### OrderCancelRequest (`35=F`)
 
 `41 OrigClOrdID` names the order to cancel; `11 ClOrdID` identifies the request; `55` and `54` must
-match the original order. A member can only cancel its own orders.
+match the original order. A member can only cancel its own orders; with a Parties block naming a trader, only that
+trader's (see Executing trader).
 
 ### OrderCancelReplaceRequest (`35=G`)
 
@@ -169,7 +202,7 @@ the stop's owner, as its own, even though another member's order caused the trig
 | Unsupported field value (Side other than buy/sell, TimeInForce, ExecInst, OrdType), price or ExecInst on a market order, price missing on a limit order | `11` Unsupported order characteristic | `UNSUPPORTED_SIDE`, `UNSUPPORTED_TIME_IN_FORCE`, `UNSUPPORTED_EXEC_INST`, `UNSUPPORTED_ORD_TYPE`, `PRICE_NOT_ALLOWED_FOR_MARKET`, `POST_ONLY_NOT_ALLOWED_FOR_MARKET`, `MAX_FLOOR_NOT_ALLOWED_FOR_MARKET`, `PRICE_REQUIRED_FOR_LIMIT`, `STOP_PRICE_REQUIRED`, `STOP_PRICE_NOT_ALLOWED`, `STOP_ORDER_ATTRIBUTES` (TimeInForce, ExecInst or MaxFloor on a stop order) |
 | Time in force not allowed for the order (GTC market order, post-only IOC or FOK) | `11` Unsupported order characteristic | `INVALID_TIME_IN_FORCE` |
 | Zero, negative or fractional quantity or MaxFloor; MaxFloor above the quantity or on an IOC or FOK order | `13` Incorrect quantity | `INVALID_QUANTITY`, `FRACTIONAL_QUANTITY`, `INVALID_DISPLAY_QUANTITY` |
-| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's or the trader's message rate (OE-008, OE-011) or order-to-trade ratio (OE-009, OE-011), an instrument the member is restricted from (RK-007), the member's or the trader's credit limit (RK-008, RK-014), a suspended trader (RK-012), a suspended session not yet logged out (RK-015) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `TRADER_SUSPENDED`, `SESSION_SUSPENDED` |
+| Off-tick or non-positive price, no liquidity, post-only order that would trade, stop price already reached, overload, halt, the member's or the trader's message rate (OE-008, OE-011) or order-to-trade ratio (OE-009, OE-011), an instrument the member is restricted from (RK-007), the member's or the trader's credit limit (RK-008, RK-014), a suspended trader (RK-012), a suspended session not yet logged out (RK-015), Parties naming a trader the session may not act for (MB-009) | `99` Other | `OFF_TICK_PRICE`, `INVALID_PRICE`, `NO_LIQUIDITY`, `POST_ONLY_WOULD_TRADE`, `STOP_PRICE_ALREADY_REACHED`, `OVERLOADED`, `HALTED`, `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `TRADER_SUSPENDED`, `SESSION_SUSPENDED`, `UNKNOWN_TRADER`, `TRADER_NOT_ALLOWED`, `INVALID_PARTIES` |
 
 Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals before the engine carry
 `OrderID=NONE` and were not journaled.
@@ -186,6 +219,7 @@ Rejections by the engine carry the `OrderID` they consumed (CT-010); refusals be
 | `3` Pending status | The order's acknowledgement has not been sent yet | `PENDING` |
 | `6` Duplicate ClOrdID | The cancel request reuses a ClOrdID | `DUPLICATE_CLORDID` |
 | `99` Other | Refused by the venue (overload, halt, shutdown) | `OVERLOADED`, `HALTED`, `STOPPED` |
+| `99` Other | Parties that do not name a trader the session may act for (MB-009) | `UNKNOWN_TRADER`, `TRADER_NOT_ALLOWED`, `INVALID_PARTIES` |
 | `99` Other | Replace only: the member's or the trader's message rate or order-to-trade ratio (OE-008, OE-009, OE-011), an instrument it is restricted from (RK-007), or its or its trader's credit limit (RK-008, RK-014), or a suspended session (RK-015); cancels are never refused this way | `THROTTLED`, `ORDER_TO_TRADE_LIMIT`, `RESTRICTED`, `CREDIT_LIMIT`, `SESSION_SUSPENDED` |
 | `99` Other | Replace only: invalid new values, or refused by the engine (OT-005); the order is unchanged | `QUANTITY_NOT_ABOVE_FILLED`, `FRACTIONAL_QUANTITY`, `OFF_TICK_PRICE`, `ONLY_LIMIT_PRICE_AND_QUANTITY`, `QUANTITY_ABOVE_MAXIMUM`, `INVALID_PRICE`, `PRICE_ABOVE_MAXIMUM`, `POST_ONLY_WOULD_TRADE` |
 
@@ -236,7 +270,11 @@ answered with a `BusinessMessageReject`, reason `6` (Not authorized) (DC-002).
   suspends its trader, but the member's own session's cancels nothing, since the venue cannot tell its orders from
   the member's REST orders. The block is held in memory: a venue restart lifts it.
 - One session per trader, and per member for the member itself: two CompIDs for the same trader stop the venue
-  from starting.
+  from starting. The member's own session may enter orders for any of its traders (Executing trader), but a mass cancel
+  from it cannot be limited to one of them.
+- Cancel on disconnect (RK-016) is journaled as a mass cancel of the session's member and trader (`MASS_CANCEL` in the
+  journal and on the feeds); only the FIX reports say `CANCEL_ON_DISCONNECT`. Its grace period is timed in memory: a
+  session still in its grace period when the venue stops, or one that never logs on after a restart, cancels nothing.
 
 ## Members and limits
 
@@ -249,7 +287,8 @@ are rejected with `OrdRejReason=99` and `Text=MEMBER_SUSPENDED`.
 
 A session listed under a **trader** of its member (`lob.members[i].traders[j].fix-comp-ids`, also listed in
 `lob.fix.members`) acts for that trader (MB-005, AC-016); a session listed under the member acts for the member
-itself, trader `0`. A trader's orders are checked against the member's limits first, then against the trader's own
+itself, trader `0`, unless an order names one of the member's traders in its Parties block (MB-009, see Executing
+trader). A trader's orders are checked against the member's limits first, then against the trader's own
 (RK-010), with the same `OrdRejReason` and `Text`; a suspended trader's orders are rejected with `OrdRejReason=99`
 and `Text=TRADER_SUSPENDED`. A trader's session cancels and replaces only its own orders, and an order of another
 session is unknown to it anyway (ClOrdIDs are per session). Restricted instruments stay the member's; the credit

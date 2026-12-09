@@ -37,6 +37,10 @@ final class OrderRegistry {
         final InstrumentConfig instrument;
         final char side;
         final long orderId;
+        /** The trader of its member the order is for (MB-005, MB-009): the session's, or the one its Parties named. */
+        final long traderId;
+        /** The trader its Parties named, echoed in its reports (MB-009), or {@code null} if it named none. */
+        final Long executingTrader;
         private String clOrdId;
         private long orderQuantity;
         private long cumulativeQuantity;
@@ -46,6 +50,13 @@ final class OrderRegistry {
 
         FixOrder(SessionID session, String clOrdId, InstrumentConfig instrument, char side, long orderId,
                 long orderQuantity, char ordStatus) {
+            this(session, clOrdId, instrument, side, orderId, orderQuantity, ordStatus, 0, null);
+        }
+
+        FixOrder(SessionID session, String clOrdId, InstrumentConfig instrument, char side, long orderId,
+                long orderQuantity, char ordStatus, long traderId, Long executingTrader) {
+            this.traderId = traderId;
+            this.executingTrader = executingTrader;
             this.session = session;
             this.clOrdId = clOrdId;
             this.instrument = instrument;

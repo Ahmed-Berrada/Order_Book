@@ -32,7 +32,7 @@ class FixConfiguration {
         Path store = fix.storeDirectory() != null ? fix.storeDirectory() : properties.dataDirectory().resolve("fix");
         FixGatewayConfig config = new FixGatewayConfig(fix.bindAddress(), fix.port(), fix.senderCompId(),
                 fix.members(), fix.dropCopySessions(), store, fix.selfTradeMode(), properties.fixMemberIds(),
-                properties.fixTraderIds());
+                properties.fixTraderIds()).withCancelOnDisconnect(fix.cancelOnDisconnects()).withTraders(properties.traderIds());
         return FixGateway.start(service, config, throttled(authenticator(properties, config), logins), tls(fix.tls()));
     }
 
