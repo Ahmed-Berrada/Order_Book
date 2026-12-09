@@ -47,6 +47,36 @@ class MemberResolver {
             }
             return new Party(member, trader);
         }
+        Party bound = bound(authentication);
+        long member = bound.memberId();
+        long trader = bound.traderId();
+        if (member < 0) {
+            throw new AccessDeniedException("the user acts for no member");
+        }
+        if (header != null && header != member) {
+            throw new AccessDeniedException("a member user acts for its own member only");
+        }
+        if (traderHeader != null && traderHeader != trader) {
+            throw new AccessDeniedException("a member user acts for its own trader only");    // AC-016
+        }
+        return new Party(member, trader);
+    }
+
+    /**
+     * Whose orders the caller may see the status of (AC-017): every order for an {@code ADMIN}, or with security off
+     * (member {@code 0}); its member's, or its trader's only, for a principal bound to a member; nobody's (member
+     * {@code -1}) for any other, a {@code READ} principal among them. No header changes it.
+     */
+    Party viewer(Authentication authentication) {
+        if (authentication == null || authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+            return new Party(0, 0);
+        }
+        return bound(authentication);
+    }
+
+    /** The member and trader a principal is bound to; member {@code -1} if none. */
+    private static Party bound(Authentication authentication) {
         long member = -1;
         long trader = 0;
         for (GrantedAuthority authority : authentication.getAuthorities()) {
@@ -56,15 +86,6 @@ class MemberResolver {
             } else if (name.startsWith(SecurityConfiguration.TRADER_AUTHORITY)) {
                 trader = Long.parseLong(name.substring(SecurityConfiguration.TRADER_AUTHORITY.length()));
             }
-        }
-        if (member < 0) {
-            throw new AccessDeniedException("the user acts for no member");
-        }
-        if (header != null && header != member) {
-            throw new AccessDeniedException("a member user acts for its own member only");
-        }
-        if (traderHeader != null && traderHeader != trader) {
-            throw new AccessDeniedException("a member user acts for its own trader only");    // AC-016
         }
         return new Party(member, trader);
     }

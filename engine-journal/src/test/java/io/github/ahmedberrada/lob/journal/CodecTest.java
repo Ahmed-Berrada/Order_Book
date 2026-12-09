@@ -261,11 +261,14 @@ class CodecTest {
     @Test
     void versionsEightAndNineAreReadAndEarlierVersionsAreRefused() throws IOException {
         byte[] valid = Codec.encodeHeader(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
-        assertThat(Codec.FORMAT_VERSION).isEqualTo((short) 10);
+        assertThat(Codec.FORMAT_VERSION).isEqualTo((short) 11);
         assertThat(Codec.decodeHeader(withByte(valid, 5, 8))).as("version 9 only adds codes")
                 .isEqualTo(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
         assertThat(Codec.decodeHeader(withByte(valid, 5, 9))).as("version 10 adds codes and a trailing trader")
                 .isEqualTo(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
+        assertThat(Codec.decodeHeader(withByte(valid, 5, 10))).as("version 11 only adds a code")
+                .isEqualTo(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
+        assertCorrupt(withByte(valid, 5, 12), "version 12");
         assertCorrupt(withByte(valid, 5, 7), "version 7");
         assertCorrupt(withByte(valid, 5, 6), "version 6");
         assertCorrupt(withByte(valid, 5, 4), "version 4");
@@ -292,7 +295,7 @@ class CodecTest {
         byte[] valid = Codec.encodeHeader(new Codec.Header(Codec.Kind.COMMANDS, CommandStream.INSTRUMENT));
 
         assertCorrupt(withByte(valid, 0, 0), "magic");
-        assertCorrupt(withByte(valid, 5, 11), "version");
+        assertCorrupt(withByte(valid, 5, 12), "version");
         assertCorrupt(withByte(valid, 6, 9), "kind");
         assertCorrupt(header(out -> {
             out.writeUTF("X");

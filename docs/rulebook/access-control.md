@@ -47,7 +47,8 @@ token cannot be guessed.
 
 ## Authorisation
 
-**AC-004: Roles.** A `READ` principal may query instruments, books, order status and the market-data feed. A
+**AC-004: Roles.** A `READ` principal may query instruments, books, order status (of the orders it may see, AC-017)
+and the market-data feed. A
 `MEMBER` may also enter, replace and cancel orders, for its own member only. An `ADMIN` may do everything: set
 the trading phase, set a member's limits, suspend and resume a member (the kill switch), set a trader's limits,
 suspend and resume a trader (its kill switch), suspend and resume a FIX session (RK-015), and act for any member. A request above the caller's role is
@@ -81,6 +82,15 @@ The venue refuses to start if a member lists a trader ID twice, if a FIX CompID 
 `MEMBER` user (an `ADMIN` or a `READ` user acts for no trader). A token naming a trader that is not configured under
 its member, or naming one without being a `MEMBER` token, is answered `401`. Only an `ADMIN` sets a trader's limits
 or suspends and resumes it (AC-004), and only for a configured trader: another is answered `404`.
+
+**AC-017: An order's status is its owner's.** `GET .../orders/{orderId}` answers with an order's real status only
+to a principal that may see it: a `MEMBER` principal bound to the order's member, and, for a principal bound to a
+trader other than `0`, only for that trader's own orders (trader `0`, the member itself, sees all its member's
+orders, as it may cancel them, MB-007); an `ADMIN`, who sees every order; and any caller while security is off. To
+any other caller, a `READ` principal or another member's, the order is answered exactly as an unknown one (`200`,
+`resting: false`, `restingQuantity: 0`), so that nobody learns that another's order exists, nor a hidden order's
+remainder (PW-006). The `X-Member-Id` and `X-Trader-Id` headers do not change it. Whose order it is, is decided on the
+instrument's thread, with the book as it is then, so the answer cannot be raced.
 
 **AC-006: Failures are logged.** A failed authentication is logged with the user name and the source address,
 never with a secret.

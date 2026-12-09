@@ -6,7 +6,8 @@ import java.util.Objects;
  * A resting order as captured in an {@link EngineSnapshot}.
  *
  * @param displayQuantity   an iceberg's peak size, or 0 for a fully visible order
- * @param displayedQuantity the quantity currently visible: the remainder, or the current peak
+ * @param displayedQuantity the quantity currently visible: the remainder, or the current peak; 0 for an order hidden
+ *                          under the large-in-scale waiver (PW-001), and for no other
  * @param selfTrade         the instruction the order came with, applied if it becomes incoming again (SP-008)
  * @param day               whether it expires when the instrument closes (DY-002, DY-003)
  * @param memberId          the member that entered it (MB-002)
@@ -19,6 +20,11 @@ public record RestingOrder(long orderId, Side side, long priceTicks, long remain
     public RestingOrder {
         Objects.requireNonNull(side, "side");
         Objects.requireNonNull(selfTrade, "selfTrade");
+    }
+
+    /** Whether it rests hidden under the large-in-scale waiver (PW-001): it shows nothing. */
+    public boolean hidden() {
+        return displayedQuantity == 0;
     }
 
     /** An order of a member itself, trader 0. */

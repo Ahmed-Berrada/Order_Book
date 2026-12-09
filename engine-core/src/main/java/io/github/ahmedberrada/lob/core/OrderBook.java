@@ -41,6 +41,19 @@ public final class OrderBook {
         return bestPrice(asks);
     }
 
+    /**
+     * Best bid as the market may see it: the highest price holding an order that is not hidden under the
+     * large-in-scale waiver (PW-006), the first level of {@link #displayedDepth(Side)}.
+     */
+    public OptionalLong displayedBestBid() {
+        return displayedBestPrice(bids);
+    }
+
+    /** Best ask as the market may see it, like {@link #displayedBestBid()}. */
+    public OptionalLong displayedBestAsk() {
+        return displayedBestPrice(asks);
+    }
+
     /** Levels of one side, best price first. */
     public List<Level> depth(Side side) {
         List<Level> levels = new ArrayList<>();
@@ -50,11 +63,16 @@ public final class OrderBook {
         return Collections.unmodifiableList(levels);
     }
 
-    /** Levels of one side as the market may see them: peaks only, hidden quantity excluded (IC-002). */
+    /**
+     * Levels of one side as the market may see them: peaks only, hidden quantity excluded (IC-002), and the hidden
+     * orders of the large-in-scale waiver left out altogether, a price holding only such orders included (PW-006).
+     */
     public List<Level> displayedDepth(Side side) {
         List<Level> levels = new ArrayList<>();
         for (PriceLevel level : levels(side).values()) {
-            levels.add(new Level(level.priceTicks(), level.displayedQuantity(), level.orderCount()));
+            if (level.displayedOrderCount() > 0) {
+                levels.add(new Level(level.priceTicks(), level.displayedQuantity(), level.displayedOrderCount()));
+            }
         }
         return Collections.unmodifiableList(levels);
     }
@@ -68,6 +86,12 @@ public final class OrderBook {
     public long restingQuantity(long orderId) {
         Order order = ordersById.get(orderId);
         return order == null ? 0 : order.remainingQuantity;
+    }
+
+    /** Whether a resting order rests hidden under the large-in-scale waiver (PW-001); false if it is not resting. */
+    public boolean isHidden(long orderId) {
+        Order order = ordersById.get(orderId);
+        return order != null && order.hidden;
     }
 
     /**
@@ -292,5 +316,14 @@ public final class OrderBook {
 
     private static OptionalLong bestPrice(NavigableMap<Long, PriceLevel> side) {
         return side.isEmpty() ? OptionalLong.empty() : OptionalLong.of(side.firstKey());
+    }
+
+    private static OptionalLong displayedBestPrice(NavigableMap<Long, PriceLevel> side) {
+        for (PriceLevel level : side.values()) {
+            if (level.displayedOrderCount() > 0) {
+                return OptionalLong.of(level.priceTicks());
+            }
+        }
+        return OptionalLong.empty();
     }
 }

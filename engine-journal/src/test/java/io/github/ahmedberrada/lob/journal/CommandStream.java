@@ -40,7 +40,7 @@ final class CommandStream {
                     : SelfTradeInstruction.NONE;
             if (kind < 5) {
                 commands.add(new LimitOrder(side, random.nextLong(95, 106), random.nextLong(1, 30), TimeInForce.GTC,
-                        false, 0, selfTrade));
+                        false, 0, selfTrade, random.nextInt(6) == 0));          // some hidden (PW-001)
             } else if (kind < 6) {
                 commands.add(new LimitOrder(side, random.nextLong(95, 106), random.nextLong(1, 30),
                         tifs[random.nextInt(tifs.length)], random.nextInt(3) == 0, 0));

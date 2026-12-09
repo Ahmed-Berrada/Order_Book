@@ -15,8 +15,9 @@ import java.util.List;
 /** A complete venue for gateway tests: journals, service and FIX acceptor in a temporary directory. */
 final class FixVenue implements AutoCloseable {
 
-    static final InstrumentConfig AAPL =
-            new InstrumentConfig("AAPL", new BigDecimal("0.01"), 1_000, new BigDecimal("10000.00"));
+    /** Hidden orders from 50,000.00 (PW-002). */
+    static final InstrumentConfig AAPL = new InstrumentConfig("AAPL", new BigDecimal("0.01"), 1_000,
+            new BigDecimal("10000.00")).withLargeInScaleOrder(new BigDecimal("50000"));
 
     final MatchingService service;
     final FixGateway gateway;

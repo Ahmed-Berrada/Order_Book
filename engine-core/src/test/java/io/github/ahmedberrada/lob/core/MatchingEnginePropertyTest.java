@@ -64,8 +64,10 @@ class MatchingEnginePropertyTest {
                 Tuple.of(6, 0L), Tuple.of(3, 1L), Tuple.of(3, 2L), Tuple.of(1, -1L));
         Arbitrary<SelfTradeInstruction> stp = Combinators.combine(group, Arbitraries.of(SelfTradeMode.class))
                 .as(SelfTradeInstruction::new);
-        Arbitrary<Command> limit = Combinators.combine(side, price, quantity, limitTif, postOnly, display, stp)
-                .as((s, p, q, t, po, d, st) -> new LimitOrder(s, p, q, t, po, d, st));
+        // a few hidden orders, some of them with a display quantity, which is refused (PW-001)
+        Arbitrary<Boolean> hidden = Arbitraries.frequency(Tuple.of(5, false), Tuple.of(1, true));
+        Arbitrary<Command> limit = Combinators.combine(side, price, quantity, limitTif, postOnly, display, stp, hidden)
+                .as((s, p, q, t, po, d, st, h) -> new LimitOrder(s, p, q, t, po, d, st, h));
         Arbitrary<Command> market = Combinators.combine(side, quantity, marketTif, stp)
                 .as((s, q, t, st) -> new MarketOrder(s, q, t, st));
         Arbitrary<Command> cancel = orderId.map(id -> new CancelOrder(id));
@@ -106,7 +108,8 @@ class MatchingEnginePropertyTest {
     @Property
     @Rulebook({"CT-001", "CT-002", "CT-003", "CT-004", "CT-005", "CT-006", "CT-007", "CT-008", "CT-009",
             "CT-010", "CT-011", "CT-012", "OT-001", "OT-002", "OT-003", "OT-004", "OT-005", "OT-006", "OT-007",
-            "OT-008", "IC-001", "IC-002", "IC-003", "IC-004", "IC-005", "IC-006", "ST-001", "ST-002", "ST-003", "ST-004",
+            "OT-008", "IC-001", "IC-002", "IC-003", "IC-004", "IC-005", "IC-006", "PW-001", "PW-005", "PW-007", "ST-001",
+            "ST-002", "ST-003", "ST-004",
             "ST-005", "ST-006", "ST-007", "SP-001", "SP-002", "SP-003", "SP-004", "SP-005", "SP-006", "SP-007",
             "SP-008", "TP-001", "TP-002", "TP-003", "TP-004", "TP-005", "TP-006", "TP-007", "TP-008",
             "AU-001", "AU-002", "AU-004", "AU-005", "TK-001", "TK-002", "TK-003", "DY-001", "DY-002",
@@ -133,7 +136,7 @@ class MatchingEnginePropertyTest {
     }
 
     @Property
-    @Rulebook({"CT-013", "IC-002", "AU-003"})
+    @Rulebook({"CT-013", "IC-002", "AU-003", "PW-006"})
     void bookIsNeverCrossedAndHoldsOnlyPositiveQuantities(@ForAll("commands") List<Command> commands) {
         MatchingEngine engine = new MatchingEngine(INSTRUMENT);
 
@@ -149,15 +152,24 @@ class MatchingEnginePropertyTest {
                     assertThat(level.quantity()).isPositive();
                     assertThat(level.orderCount()).isPositive();
                 });
-                // every resting order shows something, and never more than it holds (IC-002)
+                // every resting order that is not hidden shows something, and never more than it holds (IC-002);
+                // a hidden order shows nothing, not even its price (PW-006)
+                java.util.Comparator<Long> best = side == Side.BUY ? java.util.Comparator.reverseOrder()
+                        : java.util.Comparator.naturalOrder();
+                java.util.TreeMap<Long, long[]> shown = new java.util.TreeMap<>(best);
+                for (RestingOrder order : engine.snapshot().restingOrders()) {
+                    if (order.side() == side && !order.hidden()) {
+                        long[] totals = shown.computeIfAbsent(order.priceTicks(), p -> new long[2]);
+                        totals[0]++;
+                        totals[1] += order.remainingQuantity();
+                    }
+                }
                 List<OrderBook.Level> displayed = book.displayedDepth(side);
-                List<OrderBook.Level> full = book.depth(side);
-                assertThat(displayed).hasSameSizeAs(full);
-                for (int i = 0; i < full.size(); i++) {
-                    assertThat(displayed.get(i).priceTicks()).isEqualTo(full.get(i).priceTicks());
-                    assertThat(displayed.get(i).orderCount()).isEqualTo(full.get(i).orderCount());
-                    assertThat(displayed.get(i).quantity()).isBetween((long) full.get(i).orderCount(),
-                            full.get(i).quantity());
+                assertThat(displayed).extracting(OrderBook.Level::priceTicks).containsExactlyElementsOf(shown.keySet());
+                for (OrderBook.Level level : displayed) {
+                    long[] totals = shown.get(level.priceTicks());
+                    assertThat(level.orderCount()).isEqualTo(totals[0]);
+                    assertThat(level.quantity()).isBetween(totals[0], totals[1]);
                 }
             }
         }

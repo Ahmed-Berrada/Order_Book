@@ -187,7 +187,7 @@ public final class MatchingService implements AutoCloseable {
                     credit.report(config.symbol(), engine);      // positions and orders recovered (RK-008)
                 }
                 workers.put(config.symbol(), new SymbolWorker(engine, queueCapacity, listeners, observer,
-                        credit.isEmpty() ? null : credit));
+                        credit.isEmpty() ? null : credit, config));
             }
         } catch (IOException | RuntimeException e) {
             IOException closeFailure = closeAll(workers.values());
@@ -242,6 +242,10 @@ public final class MatchingService implements AutoCloseable {
             if (entersOrder(command) && restricted.getOrDefault(memberId, java.util.Set.of()).contains(symbol)) {
                 return CompletableFuture.failedFuture(new RequestRefusedException(Reason.RESTRICTED, symbol));
             }
+            if (command instanceof io.github.ahmedberrada.lob.core.LimitOrder order && hiddenAsRequired(order)
+                    && !instruments.get(symbol).isLargeInScale(order.priceTicks(), order.quantity())) {
+                return CompletableFuture.failedFuture(new RequestRefusedException(Reason.NOT_LARGE_IN_SCALE, symbol));
+            }
             CreditLimits.Reservation reservation;
             try {
                 reservation = credit.reserve(symbol, command, memberId, traderId);
@@ -262,16 +266,18 @@ public final class MatchingService implements AutoCloseable {
             if (result.isCompletedExceptionally()) {
                 throttles.release(symbol, command, memberId, traderId);  // refused before the queue: not a message
             }
-            if (traderId == 0 && command instanceof ReplaceOrder && credit.hasLimitedTraders(memberId)) {
-                // Its instrument may refuse it with the credit limit of the order's trader (RK-014), before journaling
-                // it: answered once what it counted is given back, so that the member's next message finds it.
+            if (command instanceof ReplaceOrder) {
+                // Its instrument may refuse it with the credit limit of the order's trader (RK-014), or as a hidden order
+                // no longer large in scale (PW-003), before journaling it: answered once what it counted is given back,
+                // so that the member's next message finds it.
                 CompletableFuture<EventBatch> answered = new CompletableFuture<>();
                 result.whenComplete((batch, failure) -> {
                     if (failure != null && CreditLimits.knownOutcome(failure)) {
                         credit.release(reservation);
                     }
                     if (unwrap(failure) instanceof RequestRefusedException refused
-                            && refused.reason() == Reason.CREDIT_LIMIT) {
+                            && (refused.reason() == Reason.CREDIT_LIMIT
+                                    || refused.reason() == Reason.NOT_LARGE_IN_SCALE)) {
                         throttles.release(symbol, command, memberId, traderId);  // never journaled: not a message
                     }
                     if (failure != null) {
@@ -337,6 +343,27 @@ public final class MatchingService implements AutoCloseable {
     /** Remaining quantity of a resting order, or 0 if the order is not resting. */
     public CompletableFuture<Long> restingQuantity(String symbol, long orderId) {
         return withWorker(symbol, worker -> worker.restingQuantity(orderId));
+    }
+
+    /**
+     * Remaining quantity of a resting order as a member or one of its traders may see it (AC-017): the order's, if it
+     * belongs to that member and, for a trader other than 0, to that trader (MB-003, MB-007); otherwise 0, as for an
+     * order that is not resting, so that nobody learns of another's order. Member 0, the operator, sees every order;
+     * a negative member, nobody's. Decided on the instrument's thread, with the order's owner as it is then.
+     */
+    public CompletableFuture<Long> restingQuantity(String symbol, long orderId, long memberId, long traderId) {
+        return withWorker(symbol, worker -> worker.restingQuantity(orderId, memberId, traderId));
+    }
+
+    /**
+     * Whether a limit order asks for the waiver in a form the engine accepts (PW-001): hidden, a time in force that
+     * rests, no display quantity, a positive price and quantity. Only such an order is held to the threshold before
+     * the instrument (PW-002); any other is rejected by the engine with its own reason, as the FIX rules of engagement
+     * list it, so that the cheaper checks come first.
+     */
+    private static boolean hiddenAsRequired(io.github.ahmedberrada.lob.core.LimitOrder order) {
+        return order.hidden() && order.timeInForce().rests() && order.displayQuantity() == 0
+                && order.priceTicks() > 0 && order.quantity() > 0;
     }
 
     /** The listed instrument with this symbol, if any. */

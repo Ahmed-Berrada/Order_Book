@@ -52,7 +52,8 @@ and is released by the first later trade that reaches it.
 
 **TP-008: Icebergs.** During a call phase an iceberg order is shown in full: hidden quantity would have
 no priority to protect, since nothing trades until the uncross, and an uncross trades whole orders.
-Peaks are restored when the call phase ends (TP-003).
+Peaks are restored when the call phase ends (TP-003). An order hidden under the large-in-scale waiver stays hidden
+(PW-007).
 
 ## Auction
 
