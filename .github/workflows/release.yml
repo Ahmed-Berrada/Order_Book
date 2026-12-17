@@ -54,7 +54,7 @@ jobs:
           subject-path: 'release/*'
 
       - name: Attest the SBOM
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v4
         with:
           subject-path: 'release/*.jar'
           sbom-path: 'release/lob-engine-bom.json'
