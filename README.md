@@ -11,8 +11,9 @@ a REST API on Spring Boot, and [published benchmarks](docs/performance.md).
 The goal is engineering rigour rather than feature count. The engine is **deterministic**,
 backed by **invariant tests**, and **measured before it is optimised**.
 
-> **Status: phases 0 to 4 and 10 complete; phases 5 to 9 in progress** (sub-phases 5a-5j, 6a-6e, 7a-7f, 8a-8h, 9a-9c and 9e-9g
-> shipped, synchronous replication with replicated snapshots and manual failover; see the [Roadmap](#roadmap)).
+> **Status: closed, December 2026.** The engine, the interfaces and the controls listed below are built and tested.
+> What was left out on purpose is in [Scope](#roadmap). Dependency updates may still land.
+>
 > **Performance:** [`docs/performance.md`](docs/performance.md) publishes the JMH and HdrHistogram results, an
 > open-loop (coordinated-omission-aware) end-to-end load tests over REST and FIX, the hardware, and JMH error bars.
 >
@@ -25,14 +26,14 @@ backed by **invariant tests**, and **measured before it is optimised**.
 > are published as a level-2 feed over [WebSocket](docs/interfaces/market-data-websocket.md) and as a
 > sequenced [binary feed](docs/interfaces/market-data-binary.md) with retransmission
 > ([feed rules](docs/rulebook/market-data.md), [binary feed and drop copy rules](docs/rulebook/feeds.md)).
-> **Phase 4, Venue functionality (complete):** IOC, FOK, post-only and cancel/replace with priority
+> **Venue functionality:** IOC, FOK, post-only and cancel/replace with priority
 > rules ([order types](docs/rulebook/order-types.md)), [iceberg orders](docs/rulebook/iceberg-orders.md),
 > [stop orders](docs/rulebook/stop-orders.md) and
 > [self-trade prevention](docs/rulebook/self-trade-prevention.md) [trading phases and call auctions](docs/rulebook/trading-phases.md),
 > [tick sizes](docs/rulebook/tick-size-regime.md), [day orders](docs/rulebook/day-orders.md) and
-> [volatility interruptions](docs/rulebook/volatility-interruptions.md) are in force. **Phase 5:** members,
+> [volatility interruptions](docs/rulebook/volatility-interruptions.md) are in force. **Members and risk:** members,
 > [pre-trade limits and the kill switch](docs/rulebook/members-and-risk.md), and
-> [message-rate and order-to-trade throttles](docs/rulebook/order-entry.md#throttles) are in force (see [Roadmap](#roadmap)).
+> [message-rate and order-to-trade throttles](docs/rulebook/order-entry.md#throttles) are in force.
 
 ---
 
@@ -579,21 +580,22 @@ Every alert links to the [runbook](docs/operations/runbook.md); metrics are list
 
 ## Roadmap
 
-The full plan, with exit criteria per phase, is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+The project is closed at the scope below. ✅ means built and tested; "Not built" names what each area leaves out.
+The detail of each phase is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
-| # | Phase | Status |
+| # | Phase | Not built |
 |---|---|---|
-| 0 | **Foundations**: multi-module build, CI, enforced module boundary, ADR | ✅ |
-| 1 | **Core engine**: rulebook, LIMIT / MARKET / cancel, property tests, reference model, quality gates | ✅ |
-| 2 | **Durability & audit**: write-ahead journal, snapshots, crash recovery, replay | ✅ |
-| 3 | **Connectivity**: service layer, REST API, FIX order entry, mass cancel, trading status and drop copy, WebSocket and binary market data | ✅ |
-| 4 | **Venue functionality**: IOC / FOK / post-only / cancel-replace ✅, iceberg orders ✅, stop orders ✅, self-trade prevention ✅, trading phases and call auctions ✅, tick regime, DAY orders and volatility interruptions ✅; throttles and kill switch moved to phase 5 | ✅ |
-| 5 | **Pre-trade risk & members**: members, limits and the kill switch ✅, message-rate and order-to-trade throttles ✅, mass cancel ✅, restricted instruments and a venue-wide credit limit ✅, traders under members with their own limits and kill switch ✅, RTS 22 decision and execution fields from the traders ✅, per-trader credit limits and throttles and a kill switch per FIX session ✅, cancel on disconnect and a trader per order on the member's FIX session ✅; a session's block across a restart | ⏳ |
-| 6 | **Performance**: JMH and HdrHistogram benchmarks ✅, O(1) cancel ✅, [published numbers](docs/performance.md) ✅, group commit ✅, end-to-end load tests over REST and FIX ✅; GC study | ⏳ |
-| 7 | **Regulatory evidence**: [rule matrix](docs/compliance/rule-matrix.md) ✅, [regulation mapping](docs/compliance/regulatory-mapping.md) ✅, [RTS 24 order records](docs/compliance/order-records.md) ✅; [surveillance alerts](docs/analytics.md#surveillance) ✅; [RTS 22 transaction reports](docs/compliance/transaction-reports.md) ✅ (from member LEIs and trader codes, with cancellations and corrections; client data later); marking the close and momentum ignition alerts ✅; [post-trade transparency](docs/rulebook/post-trade-transparency.md) with large-in-scale deferral ✅; [hidden large-in-scale orders](docs/rulebook/pre-trade-transparency-waivers.md) ✅; real-time surveillance | ⏳ |
-| 8 | **Security & supply chain**: REST and FIX authentication ✅, roles and member binding ✅, lockout of repeated failed logins ✅, CodeQL / SBOM / signed provenance ✅, [threat model](docs/security/threat-model.md) ✅, TLS and mutual TLS for FIX ✅, sealed journals ✅, certificates bound to CompIDs ✅, OIDC bearer tokens ✅ | ⏳ |
-| 9 | **Operations & resilience**: [Prometheus metrics, probes and alerts](docs/operations/observability.md) ✅, OpenTelemetry traces ✅, [runbook](docs/operations/runbook.md) ✅, one writer per journal ✅, soak test ✅, container image, compose stack and Helm chart ✅, [HA design](docs/adr/0018-operations-and-high-availability.md) ✅; chaos tests (kill -9, full disk) ✅, synchronous replication to a standby with manual failover ✅, replicated snapshots ✅; automatic failover | ⏳ |
-| 10 | **Post-trade & analytics** *(optional)*: [clearing trade file and maker/taker/auction fees](docs/interfaces/trade-file.md) ✅, [Python microstructure analytics](docs/analytics.md) ✅ | ✅ |
+| 0 | **Foundations**: multi-module build, CI, enforced module boundary, ADR | |
+| 1 | **Core engine**: rulebook, LIMIT / MARKET / cancel, property tests, reference model, quality gates | |
+| 2 | **Durability & audit**: write-ahead journal, snapshots, crash recovery, replay | |
+| 3 | **Connectivity**: service layer, REST API, FIX order entry, mass cancel, trading status and drop copy, WebSocket and binary market data | |
+| 4 | **Venue functionality**: IOC / FOK / post-only / cancel-replace ✅, iceberg orders ✅, stop orders ✅, self-trade prevention ✅, trading phases and call auctions ✅, tick regime, DAY orders and volatility interruptions ✅; throttles and kill switch moved to phase 5 | |
+| 5 | **Pre-trade risk & members**: members, limits and the kill switch ✅, message-rate and order-to-trade throttles ✅, mass cancel ✅, restricted instruments and a venue-wide credit limit ✅, traders under members with their own limits and kill switch ✅, RTS 22 decision and execution fields from the traders ✅, per-trader credit limits and throttles and a kill switch per FIX session ✅, cancel on disconnect and a trader per order on the member's FIX session ✅ | a session's block kept across a restart |
+| 6 | **Performance**: JMH and HdrHistogram benchmarks ✅, O(1) cancel ✅, [published numbers](docs/performance.md) ✅, group commit ✅, end-to-end load tests over REST and FIX ✅ | GC study |
+| 7 | **Regulatory evidence**: [rule matrix](docs/compliance/rule-matrix.md) ✅, [regulation mapping](docs/compliance/regulatory-mapping.md) ✅, [RTS 24 order records](docs/compliance/order-records.md) ✅; [surveillance alerts](docs/analytics.md#surveillance) ✅; [RTS 22 transaction reports](docs/compliance/transaction-reports.md) ✅ (from member LEIs and trader codes, with cancellations and corrections; client data later); marking the close and momentum ignition alerts ✅; [post-trade transparency](docs/rulebook/post-trade-transparency.md) with large-in-scale deferral ✅; [hidden large-in-scale orders](docs/rulebook/pre-trade-transparency-waivers.md) ✅ | real-time surveillance |
+| 8 | **Security & supply chain**: REST and FIX authentication ✅, roles and member binding ✅, lockout of repeated failed logins ✅, CodeQL / SBOM / signed provenance ✅, [threat model](docs/security/threat-model.md) ✅, TLS and mutual TLS for FIX ✅, sealed journals ✅, certificates bound to CompIDs ✅, OIDC bearer tokens ✅ | operator console signing in through the identity provider |
+| 9 | **Operations & resilience**: [Prometheus metrics, probes and alerts](docs/operations/observability.md) ✅, OpenTelemetry traces ✅, [runbook](docs/operations/runbook.md) ✅, one writer per journal ✅, soak test ✅, container image, compose stack and Helm chart ✅, [HA design](docs/adr/0018-operations-and-high-availability.md) ✅; chaos tests (kill -9, full disk) ✅, synchronous replication to a standby with manual failover ✅, replicated snapshots ✅ | automatic failover |
+| 10 | **Post-trade & analytics** *(optional)*: [clearing trade file and maker/taker/auction fees](docs/interfaces/trade-file.md) ✅, [Python microstructure analytics](docs/analytics.md) ✅ | |
 
 ---
 

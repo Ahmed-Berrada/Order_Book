@@ -1,5 +1,8 @@
 # Roadmap
 
+> **Closed, December 2026.** The project stops at the scope below. ⏳ marks a phase whose "Later" items were not built;
+> its exit criteria are kept as written, not claimed as met.
+
 The goal is a matching engine built to the technical standards a regulated trading venue must meet,
 with every claim backed by code, a test and a document.
 
