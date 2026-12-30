@@ -65,6 +65,10 @@ final class FrameReader implements Closeable {
         if (length > remaining - HEADER_BYTES) {
             return end();
         }
+        if (length > Runtime.getRuntime().maxMemory()) {
+            // Only a damaged length asks for this much: stop with the offset, not with an OutOfMemoryError.
+            throw new JournalCorruptedException("frame length " + length + " larger than the heap at offset " + position);
+        }
         byte[] payload = in.readNBytes(length);
         if (checksum(payload) != checksum) {
             if (position + HEADER_BYTES + length == size) {
