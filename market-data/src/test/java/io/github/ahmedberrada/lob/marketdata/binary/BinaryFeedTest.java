@@ -32,6 +32,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.concurrent.CompletableFuture;
@@ -211,13 +212,14 @@ class BinaryFeedTest {
 
         long previousEnd = 0;
         long lastSequence = 0;
-        for (Packet packet : seen) {
-            // UDP may lose packets on the way, but the stream never reuses or reorders a sequence number
-            assertThat(packet.sequence()).as("increasing sequence").isGreaterThanOrEqualTo(previousEnd);
-            if (!packet.isHeartbeat()) {
-                previousEnd = packet.sequence() + packet.count();
-                lastSequence = previousEnd - 1;
-            }
+        // UDP may lose or reorder packets on the way, but the stream never uses a sequence number twice: put back in
+        // order (a heartbeat before the packet whose first number it announces), no two packets overlap
+        List<Packet> ordered = seen.stream().sorted(Comparator.comparingLong(Packet::sequence)
+                .thenComparing(packet -> !packet.isHeartbeat())).toList();
+        for (Packet packet : ordered) {
+            assertThat(packet.sequence()).as("no sequence number used twice").isGreaterThanOrEqualTo(previousEnd);
+            previousEnd = packet.sequence() + packet.count();
+            lastSequence = previousEnd - 1;            // a heartbeat tells it too, if the last packets were lost
             List<BinaryMessage> messages = packet.messages();
             if (!messages.isEmpty() && !(messages.getFirst() instanceof Directory)) {
                 assertThat(messages.getLast()).as("a packet ends with an end of update").isInstanceOf(UpdateEnd.class);
