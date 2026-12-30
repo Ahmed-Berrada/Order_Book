@@ -1,5 +1,5 @@
 # Build:  docker build -t lob-engine .
-# Run:    docker run -v lob-data:/data -e SPRING_PROFILES_ACTIVE=dev -p 8080:8080 lob-engine
+# Run:    docker run -v lob-data:/data -e SPRING_PROFILES_ACTIVE=dev -p 127.0.0.1:8080:8080 lob-engine
 #         (the dev profile switches authentication off; for real use configure users, see docs/operations/runbook.md)
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
