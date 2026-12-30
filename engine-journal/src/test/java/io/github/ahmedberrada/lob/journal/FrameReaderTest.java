@@ -149,6 +149,19 @@ class FrameReaderTest {
         assertThatThrownBy(() -> readAll(huge)).isInstanceOf(JournalCorruptedException.class);
     }
 
+    /** Read as a torn tail, it would silently drop every acknowledged command after it. */
+    @Test
+    @Rulebook("RS-004")
+    void aDamagedLengthNoCommandCanHaveIsCorruptionNotATornTail() throws IOException {
+        Path file = writeFrames(junitDirectory, 3);
+        byte[] bytes = Files.readAllBytes(file);
+        bytes[0] = 1;                                          // one bit of frame 1's length: 16 MiB more
+        Files.write(file, bytes);
+
+        assertThatThrownBy(() -> readAll(file))
+                .isInstanceOf(JournalCorruptedException.class).hasMessageContaining("invalid frame length");
+    }
+
     @Test
     void largestAllowedFrameIsAccepted() throws IOException {
         Path file = junitDirectory.resolve("largest.bin");

@@ -51,7 +51,8 @@ final class JournalReader<T> implements Closeable {
             this.instrument = null;
             return;
         }
-        this.frames = new FrameReader(file);
+        this.frames = new FrameReader(file, kind == Codec.Kind.EVENTS ? FrameReader.MAX_LARGE_PAYLOAD_BYTES
+                : FrameReader.MAX_PAYLOAD_BYTES);
         try {
             this.instrument = header(file, kind);
         } catch (IOException | RuntimeException e) {

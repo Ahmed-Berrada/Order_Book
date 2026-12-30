@@ -34,7 +34,7 @@ Every file is a sequence of frames:
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
-| 0 | 4 | `length` | Payload size in bytes, 1 to 1,048,576 |
+| 0 | 4 | `length` | Payload size in bytes, from 1. At most 1,048,576 in `commands.journal` and `commands.seal`, whose records are small: more is corruption. In `events.journal` and snapshots, whose records grow with the book, up to 2,147,483,631 |
 | 4 | 4 | `crc32c` | CRC-32C (Castagnoli) of the payload |
 | 8 | `length` | `payload` | One record, as defined below |
 

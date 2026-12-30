@@ -26,8 +26,8 @@ import java.util.function.Supplier;
  */
 final class ReplicaSnapshots implements Closeable {
 
-    /** Larger offers are refused: a snapshot is one frame, its header and a payload of at most 1 MiB. */
-    static final long MAX_SNAPSHOT_BYTES = FrameReader.HEADER_BYTES + FrameReader.MAX_PAYLOAD_BYTES;
+    /** Larger offers are refused: a snapshot is one frame, its header and its payload. */
+    static final long MAX_SNAPSHOT_BYTES = (long) FrameReader.HEADER_BYTES + FrameReader.MAX_LARGE_PAYLOAD_BYTES;
 
     /**
      * The event journal is forced at least this often while a catch-up appends it: forced once at the end, gigabytes of
