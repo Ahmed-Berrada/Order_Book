@@ -14,19 +14,33 @@ import java.util.zip.CRC32C;
  * <p>Tells a torn tail (RS-003) from corruption (RS-004). The end of valid data is reached, and
  * {@link #next()} returns {@code null}, when the remaining bytes are too short for a frame, when a
  * frame announces more bytes than remain, when the rest of the file is zeros, or when the
- * <em>last</em> frame fails its checksum. A bad frame followed by more data is corruption.
+ * <em>last</em> frame fails its checksum. A bad frame followed by more data is corruption, and so is a
+ * length that no record of the file can have: a torn write leaves a length short or zero, never too large.
  */
 final class FrameReader implements Closeable {
 
     static final int HEADER_BYTES = 8;
+    /** The largest payload of a file whose records are small: a command journal, a seal file. */
     static final int MAX_PAYLOAD_BYTES = 1 << 20;
+    /**
+     * The largest payload of an event journal or a snapshot, whose records grow with the book (a mass cancel has one
+     * event per order cancelled, a snapshot one entry per resting order): whatever a Java array holds.
+     */
+    static final int MAX_LARGE_PAYLOAD_BYTES = Integer.MAX_VALUE - 2 * HEADER_BYTES;
 
     private final DataInputStream in;
+    private final int maxPayload;
     private final long size;
     private long position;
     private boolean ended;
 
+    /** Reads a file whose records hold at most {@link #MAX_PAYLOAD_BYTES}. */
     FrameReader(Path file) throws IOException {
+        this(file, MAX_PAYLOAD_BYTES);
+    }
+
+    FrameReader(Path file, int maxPayload) throws IOException {
+        this.maxPayload = maxPayload;
         this.size = Files.size(file);
         this.in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 1 << 16));
     }
@@ -42,14 +56,18 @@ final class FrameReader implements Closeable {
         }
         int length = in.readInt();
         int checksum = in.readInt();
-        if (length > remaining - HEADER_BYTES) {
-            return end();
-        }
-        if (length <= 0 || length > MAX_PAYLOAD_BYTES) {
+        if (length <= 0 || length > maxPayload) {
             if (length == 0 && checksum == 0 && restIsZero(remaining - HEADER_BYTES)) {
                 return end();
             }
             throw new JournalCorruptedException("invalid frame length " + length + " at offset " + position);
+        }
+        if (length > remaining - HEADER_BYTES) {
+            return end();
+        }
+        if (length > Runtime.getRuntime().maxMemory()) {
+            // Only a damaged length asks for this much: stop with the offset, not with an OutOfMemoryError.
+            throw new JournalCorruptedException("frame length " + length + " larger than the heap at offset " + position);
         }
         byte[] payload = in.readNBytes(length);
         if (checksum(payload) != checksum) {

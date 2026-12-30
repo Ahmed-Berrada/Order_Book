@@ -50,6 +50,6 @@ below the edges assumes the edges did their job.
 
 ## What this does not cover
 
-Physical and host security, the operating system, the container image (phase 9), social engineering, and
+Physical and host security, the operating system, the container image, social engineering, and
 regulators' requirements beyond [the mapping](../compliance/regulatory-mapping.md). A real venue needs an
 independent penetration test and a security review of its deployment.

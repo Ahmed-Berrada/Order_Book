@@ -381,7 +381,8 @@ final class SymbolWorker implements AutoCloseable {
     }
 
     private void serve() {
-        int groupSize = engine.groupCommit() ? MAX_GROUP : 1;
+        // Never more commands than unreported has permits, or the thread would wait forever for room.
+        int groupSize = engine.groupCommit() ? Math.min(MAX_GROUP, capacity) : 1;
         List<Task<?>> group = new ArrayList<>(groupSize);
         List<Done<?>> done = new ArrayList<>(groupSize);
         while (accepting || !queue.isEmpty()) {

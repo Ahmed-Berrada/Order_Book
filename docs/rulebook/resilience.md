@@ -31,7 +31,7 @@ order IDs and event sequence numbers continue where they stopped.
 **RS-003: Torn tail.** If the last record of a journal is incomplete or fails its checksum, it belongs to
 a command that was never acknowledged. Recovery discards it and continues.
 
-**RS-004: Corruption.** A damaged record that is *not* the last one, a gap in command sequence numbers,
+**RS-004: Corruption.** A damaged record that is *not* the last one, a record length no command can have, a gap in command sequence numbers,
 or a journal written for a different instrument stops recovery with an error. The engine never starts
 on a journal it cannot read completely.
 

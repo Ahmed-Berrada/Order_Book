@@ -187,7 +187,7 @@ Reproduce: start a venue with the throttles off, then
   99.9th percentile of a few microseconds. Per instrument, this is far above what a REST or FIX front end
   can feed it.
 - **Durability is.** Writing the journal takes about 1.3 µs a command when the operating system buffers it, and
-  about 160 µs when each command is forced to disk, a 25-fold difference in throughput. The default
+  about 160 µs when each command is forced to disk: 500,000 commands a second against 5,900, an 85-fold difference. The default
   `fsync` policy then (`EVERY_COMMAND`) capped one instrument at roughly 6,000 commands a second on this
   machine. Group commit, now the default (one flush for the commands that queued together, above), lifts that cap
   under load; the other levers are faster storage and replicating to a standby in memory (ADR-0018), not a faster

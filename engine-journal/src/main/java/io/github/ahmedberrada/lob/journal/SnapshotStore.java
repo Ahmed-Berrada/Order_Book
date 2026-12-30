@@ -101,7 +101,7 @@ final class SnapshotStore {
      * instrument, or inconsistent (RS-005). The caller then falls back to an older one.
      */
     Optional<Codec.StoredSnapshot> load(Path file) throws IOException {
-        try (FrameReader frames = new FrameReader(file)) {
+        try (FrameReader frames = new FrameReader(file, FrameReader.MAX_LARGE_PAYLOAD_BYTES)) {
             byte[] payload = frames.next();
             if (payload == null || frames.next() != null || frames.tornBytes() != 0) {
                 return Optional.empty();
