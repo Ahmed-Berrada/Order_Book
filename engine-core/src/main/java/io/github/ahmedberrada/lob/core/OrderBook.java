@@ -269,7 +269,7 @@ public final class OrderBook {
 
     /**
      * Resting orders of the opposite side that a new order at this price would cross and that belong to
-     * its self-trade group, best price first, oldest first (AU-004).
+     * its self-trade group, in priority order: best price, shown before hidden, oldest first (AU-004, PW-005).
      */
     List<Order> crossingGroup(Side side, long priceTicks, SelfTradeInstruction selfTrade) {
         List<Order> found = new ArrayList<>();
