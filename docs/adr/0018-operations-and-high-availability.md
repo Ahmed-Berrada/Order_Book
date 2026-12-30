@@ -1,6 +1,7 @@
-# ADR-0018: Operations, and a design for high availability that is not built yet
+# ADR-0018: Operations, and a design for high availability
 
-- **Status:** Accepted (sections 1 to 4 built; section 5 is a design)
+- **Status:** Accepted. Sections 1 to 4 are built. Of section 5, synchronous replication and manual promotion are built
+  ([ADR-0025](0025-replication.md), [ADR-0028](0028-replicated-snapshots.md)); automatic failover is not
 - **Date:** 2026-11-27
 
 ## Context
@@ -83,18 +84,19 @@ catch-up is the commands in flight: a target of under 10 seconds with a 5 second
 frames; the frames are already checksummed and sequenced (ADR-0003), so the standby detects a gap or
 damage the same way recovery does.
 
-**Why it is not built.** A correct implementation needs a consensus store, network fault injection to
+**Why it was not built with the rest of phase 9.** (Replication with manual promotion was built after:
+[ADR-0025](0025-replication.md). What follows still explains why *automatic* failover is not.) A correct implementation needs a consensus store, network fault injection to
 test it (partitions, a slow standby, a primary paused by GC past its lease), and a second machine. A
 replication layer that has not been tested against those faults is worse than none: it promises RPO 0 and
-may lose orders or run two primaries. Until it is built, the venue's promise is the one it can prove:
+may lose orders or run two primaries. Without a standby, the venue's promise is the one it can prove:
 no acknowledged command is lost if the volume survives (RS-002), the venue restarts on the same volume
 in seconds, and an operator can verify every journal (RS-009).
 
 ## Consequences
 
 - An operator has metrics, alerts linked to a runbook, probes and a dashboard; the engine is unchanged.
-- A failed disk means downtime until the volume is restored or replaced, not lost orders: the RTO is the
-  operator's.
+- A failed disk means downtime until the volume is restored or a standby is promoted (ADR-0025). Without a standby,
+  what the lost volume held since its last backup is lost with it.
 - The soak test (`SoakRun`) checks recovery over many restarts and reports memory per restart; a 24 hour
   run is a release step ([runbook](../operations/runbook.md#soak-test)).
 - Chaos tests run the whole venue in a second JVM (`VenueCrashTest`, RS-012): killed with SIGKILL while four
@@ -102,5 +104,4 @@ in seconds, and an operator can verify every journal (RS-009).
   (a per-file size limit, which fails writes exactly as a full disk does), only that instrument halts, readiness
   goes down, and a restart recovers it. In-process fault tests cover a journal directory deleted under a running
   engine, a write interrupted mid-command (OE-006), and damaged or zero-filled tails (RS-003).
-- Group commit is built (ADR-0020). Replication and tracing remain on the roadmap; a network partition can only
-  be tested once there is a standby to partition from.
+- Group commit (ADR-0020), tracing (ADR-0023) and replication (ADR-0025) were built after this record.

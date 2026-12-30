@@ -38,8 +38,8 @@ once, not one line of the trade file (which has a line per side).
 | Price impact | Least-squares slope of each bucket's price change (from the previous traded bucket) on its net taker volume, with R² (Kyle's lambda, a standard measure of how much a lot of aggressive buying moves the price). Needs at least three observations and some variation in volume |
 | Order-to-trade ratio | Per UTC date of the records: messages a member sent (new orders, replaces and its own cancels, including those the venue refused; a mass cancel is one message) / trades it took part in, as buyer or seller. A trade between two orders of the same member counts once. Cancels by the venue (expiry, kill switch, IOC remainders) and the operator's commands about a member (limits, suspension, even when refused) are not the member's messages |
 
-The order-to-trade ratio is the measure of MiFID II RTS 9. The venue does not limit it as orders arrive (that
-needs time windows in the engine, ADR-0015 §4); this report measures it after the fact, which is what
+The order-to-trade ratio is the measure of MiFID II RTS 9. The venue also limits it as orders arrive (OE-009,
+[ADR-0021](adr/0021-ingress-throttles.md)); this report measures it after the fact, from the records, which is what
 surveillance does with it.
 
 ## Surveillance

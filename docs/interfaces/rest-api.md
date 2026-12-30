@@ -4,7 +4,7 @@ Order entry and market data over HTTP/JSON, for integration and administration. 
 [ADR-0005](../adr/0005-rest-api.md). The generated OpenAPI description is served at
 `/v3/api-docs`, with a browsable UI at `/swagger-ui.html`.
 
-REST is not the low-latency path: members trading at speed will use FIX (phase 3c).
+REST is not the low-latency path: members trading at speed use [FIX](fix-rules-of-engagement.md).
 
 ## Conventions
 
@@ -336,5 +336,5 @@ Example:
 ```
 
 **Unknown outcomes.** After a `500 OUTCOME_UNKNOWN` or a timeout, the order may or may not exist. REST
-has no client order ID yet, so the member must inspect the book. The FIX gateway (phase 3c) solves this
+has no client order ID yet, so the member must inspect the book. The FIX gateway solves this
 with `ClOrdID` and order status requests.
