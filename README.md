@@ -50,7 +50,7 @@ the venue refuses to start until users are configured ([security](docs/usage.md#
 [`VenueCrashTest`](api/src/test/java/io/github/ahmedberrada/lob/api/VenueCrashTest.java) starts the whole venue in a
 second JVM, has four HTTP clients trade, and kills it with SIGKILL while requests are in flight. After the restart,
 every order a client saw acknowledged must be on the book. It then kills the venue three more times, each time right
-after an acknowledgement. A second test fills the disk under one instrument and checks that the others keep trading.
+after an acknowledgement. A second test makes the disk refuse one instrument's writes (a file size limit) and checks that the others keep trading.
 
 ```bash
 ./mvnw -pl api -am test -Dtest=VenueCrashTest -Dsurefire.failIfNoSpecifiedTests=false
@@ -94,7 +94,7 @@ On 4 vCPUs of a shared cloud machine (Intel Xeon, 2.3 GHz), OpenJDK 21. Method, 
 | Measured | Result |
 |---|---|
 | Matching alone, one thread | 2.2 million commands/s, p50 191 ns, p99 1.8 µs, p99.9 3.3 µs |
-| Cancel from the middle of a 10,000-order level | 150 ns (2,015 ns before the linked list) |
+| Cancel from the middle of a 10,000-order level, then re-entry | 150 ns (2,015 ns before the linked list) |
 | Every command on disk before its acknowledgement, 64 clients | 63,797 commands/s with group commit, 5,855 with one flush per command |
 | Whole venue over FIX, open loop | 12,000 requests/s, p99 87 ms |
 | Whole venue over REST, open loop | 3,000 requests/s, p99 57 ms |
