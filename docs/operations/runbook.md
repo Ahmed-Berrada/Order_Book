@@ -39,7 +39,7 @@ Members must check their orders after the restart.
    volume, or replace the disk.
 2. Restart the venue. Recovery replays the command journal (RS-002), discards a torn last record (RS-003),
    and the instrument trades again. The readiness probe goes back to `UP`.
-3. Optional: check the journal with `lob-replay <instrument-dir> --verify` (README, "Replaying a journal")
+3. Optional: check the journal with `lob-replay <instrument-dir> --verify` ([how](../usage.md#replaying-a-journal))
    before reopening to members.
 4. Tell members which instrument was halted and from when to when; the command journal shows the last
    command accepted.
@@ -53,8 +53,8 @@ The venue refuses to start rather than start in an unsafe state. The log names t
 
 | Log message | Cause | Fix |
 |---|---|---|
-| `lob.security.enabled is true but no user is configured` | Access control is on and has no users (AC-001) | Configure `lob.security.users` (README, "Security"), or disable security explicitly for a test venue |
-| `... is not a hash with an algorithm prefix such as {bcrypt}; plain text is refused` | A password is in plain text | Store a `{bcrypt}` hash (`HashPassword`, README) |
+| `lob.security.enabled is true but no user is configured` | Access control is on and has no users (AC-001) | Configure `lob.security.users` ([how](../usage.md#security)), or disable security explicitly for a test venue |
+| `... is not a hash with an algorithm prefix such as {bcrypt}; plain text is refused` | A password is in plain text | Store a `{bcrypt}` hash ([`HashPassword`](../usage.md#security)) |
 | `these ports would listen beyond loopback without TLS: [...]` | A port is bound beyond loopback in clear with security on (AC-010) | Configure TLS (`server.ssl.*`, `lob.fix.tls.*`), or, if an ingress or proxy terminates it, set `lob.security.tls-terminated-in-front=true` |
 | `lob.fix.tls.enabled needs lob.fix.tls.key-store ...` / `FIX key store not readable` | FIX TLS without the venue's key store, or a path the process cannot read (AC-011) | Mount the key store and point `lob.fix.tls.key-store` at it |
 | `the journal in <dir> is in use by another engine; only one writer may open it` | Another process holds the journal directory (RS-011) | Stop the other process. Two writers would corrupt the journal. A crashed process leaves no lock: the operating system releases it |
@@ -134,7 +134,7 @@ to start one whose journal does not match (`... changed after they were sealed`,
 written. Do not delete `commands.seal` to get the venue started; restore the instrument's directory from a backup
 and compare. An auditor checks a copy of the journals with the public key alone:
 `java -cp "$CP" io.github.ahmedberrada.lob.journal.JournalVerify <instrument-dir> seal.pub [--expect <sequence>]
-[--strict]`, with `CP` as for `ReplayTool` in the README. Exit 0: every seal holds; the bytes after the last seal are
+[--strict]`, with `CP` as for [`ReplayTool`](../usage.md#replaying-a-journal). Exit 0: every seal holds; the bytes after the last seal are
 counted but not checked, unless `--strict`. Seals cannot tell an older journal restored with its own seals from the
 latest: record the sealed sequence the tool prints (daily, in a write-once store or with the auditor) and pass the
 last one recorded as `--expect`. `... holds commands but no seal` at start-up means the seal file was removed, or
@@ -144,7 +144,7 @@ sealing was just turned on for a venue that already traded: only in that second 
 
 ## Running a standby
 
-On the standby's machine, with `CP` as for `ReplayTool` in the README and the same secret file as the venue (32 bytes
+On the standby's machine, with `CP` as for [`ReplayTool`](../usage.md#replaying-a-journal) and the same secret file as the venue (32 bytes
 or more, e.g. `openssl rand -out replication.secret 48`, mode 0400):
 `java -cp "$CP" io.github.ahmedberrada.lob.journal.ReplicaServer <standby-root> <bind-address> 9879 replication.secret replication-tls.properties`,
 the last file holding `key-store`, `key-store-password`, `trust-store` and `trust-store-password` (PKCS12 by

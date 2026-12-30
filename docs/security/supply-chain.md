@@ -11,8 +11,10 @@
 
 ## Verifying a release
 
+No release has been published yet. The workflow runs on a `v*` tag; its files would be checked with:
+
 ```bash
-gh attestation verify api-0.1.0.jar --repo Ahmed-Berrada/Order_Book
+gh attestation verify api-0.1.0-SNAPSHOT.jar --repo Ahmed-Berrada/Order_Book
 gh attestation verify benchmarks.jar --repo Ahmed-Berrada/Order_Book
 sha256sum -c SHA256SUMS
 ```
@@ -20,5 +22,5 @@ sha256sum -c SHA256SUMS
 ## What it does not give
 
 No reproducible-build proof (a rebuild is not bit-for-bit identical), no signed commits requirement, no
-protection against a compromised maintainer account, and no vulnerability scan of a container image (there is
-none yet, phase 9). The attestation proves *where* an artifact came from, not that the code is free of flaws.
+protection against a compromised maintainer account, and no vulnerability scan of the container image the
+`Dockerfile` builds. The attestation proves *where* an artifact came from, not that the code is free of flaws.
