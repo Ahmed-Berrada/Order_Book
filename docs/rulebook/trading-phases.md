@@ -84,7 +84,8 @@ uncrossed (CT-013). The surplus side keeps its unfilled quantity, in its origina
 **AU-004: Self-trade prevention.** In `CALL`, SP-001 is applied when an order **enters** (and when a
 replace re-enters it), against the opposite orders of its own group that it crosses, in the same sense
 as CT-004. Mode `CANCEL_NEWEST` cancels the entering order with `SELF_TRADE_PREVENTION`; `CANCEL_OLDEST`
-cancels every such resting order and lets the entering order rest; `CANCEL_BOTH` does both. The book
+cancels every such resting order, in priority order (CT-002, PW-005), and lets the entering order rest;
+`CANCEL_BOTH` does both. The book
 therefore never holds two orders of one group that cross, so an uncross never pairs them.
 
 **AU-005: Last trade price.** The auction price is the last trade price from the uncross on.

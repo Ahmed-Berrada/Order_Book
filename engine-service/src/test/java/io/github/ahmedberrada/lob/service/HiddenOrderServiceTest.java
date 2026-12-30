@@ -127,6 +127,22 @@ class HiddenOrderServiceTest {
         }
     }
 
+    /** The instrument may refuse before the submitting thread looks at the answer: still one message given back. */
+    @Test
+    @Rulebook("PW-003")
+    void aReplaceRefusedAtOnceGivesItsMessageBackOnlyOnce() throws IOException {
+        try (MatchingService service = start(new IngressLimits(3, 0, 0))) {
+            long id = orderId(service.submit("AAPL", hidden(10_000, 600), 7, null).join());
+            for (int i = 0; i < 20_000; i++) {
+                assertRefused(service.submit("AAPL", new ReplaceOrder(id, 10_000, 1), 7, null),
+                        Reason.NOT_LARGE_IN_SCALE);
+            }
+            service.submit("AAPL", new ReplaceOrder(id, 10_000, 550), 7, null).join();
+            service.submit("AAPL", new ReplaceOrder(id, 10_000, 540), 7, null).join();
+            assertRefused(service.submit("AAPL", new ReplaceOrder(id, 10_000, 520), 7, null), Reason.THROTTLED);
+        }
+    }
+
     @Test
     @Rulebook({"PW-006", "MB-003", "MB-007"})
     void aRestingQuantityIsToldToTheOrdersMemberAndTraderOnly() throws IOException {

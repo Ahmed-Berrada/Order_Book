@@ -263,7 +263,10 @@ public final class MatchingService implements AutoCloseable {
                 return CompletableFuture.failedFuture(refusal);
             }
             CompletableFuture<EventBatch> result = worker.submit(command, memberId, traderId, context, reservation);
-            if (result.isCompletedExceptionally()) {
+            // Read once: the instrument may refuse a replace while this thread is still here, and its message is given
+            // back either here or when it is answered, never twice.
+            boolean givenBack = result.isCompletedExceptionally();
+            if (givenBack) {
                 throttles.release(symbol, command, memberId, traderId);  // refused before the queue: not a message
             }
             if (command instanceof ReplaceOrder) {
@@ -275,7 +278,7 @@ public final class MatchingService implements AutoCloseable {
                     if (failure != null && CreditLimits.knownOutcome(failure)) {
                         credit.release(reservation);
                     }
-                    if (unwrap(failure) instanceof RequestRefusedException refused
+                    if (!givenBack && unwrap(failure) instanceof RequestRefusedException refused
                             && (refused.reason() == Reason.CREDIT_LIMIT
                                     || refused.reason() == Reason.NOT_LARGE_IN_SCALE)) {
                         throttles.release(symbol, command, memberId, traderId);  // never journaled: not a message

@@ -457,7 +457,8 @@ final class ReferenceEngine {
     private void enterCall(Resting order, List<Event> events) {
         List<Resting> conflicts = order.stp.group() == 0 ? List.of() : resting.stream()
                 .filter(o -> crosses(o, order.side, order.price, true) && o.stp.group() == order.stp.group())
-                .sorted(Comparator.comparingLong((Resting o) -> order.side == Side.BUY ? o.price : -o.price))
+                .sorted(Comparator.comparingLong((Resting o) -> order.side == Side.BUY ? o.price : -o.price)
+                        .thenComparing(o -> o.hidden))                          // priority order (AU-004, PW-005)
                 .toList();
         if (!conflicts.isEmpty()) {
             if (order.stp.mode() != SelfTradeMode.CANCEL_NEWEST) {

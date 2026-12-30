@@ -231,6 +231,19 @@ class TradingPhasesTest {
                 new ReplaceRejected(11, 9, RejectReason.UNKNOWN_ORDER));
     }
 
+    /** At one price the shown orders go before the hidden ones, though a hidden one came first. */
+    @Test
+    @Rulebook({"AU-004", "PW-005"})
+    void selfTradePreventionCancelsInPriorityOrderInACallPhase() {
+        SelfTradeInstruction group = new SelfTradeInstruction(1, SelfTradeMode.CANCEL_OLDEST);
+        phase(CALL);
+        engine.process(new LimitOrder(SELL, 100, 2, TimeInForce.GTC, false, 0, group, true));
+        engine.process(new LimitOrder(SELL, 100, 3, TimeInForce.GTC, false, 0, group));
+        assertThat(engine.process(new LimitOrder(BUY, 100, 1, TimeInForce.GTC, false, 0, group)))
+                .filteredOn(OrderCancelled.class::isInstance).extracting(e -> ((OrderCancelled) e).orderId())
+                .containsExactly(2L, 1L);
+    }
+
     @Test
     @Rulebook("AU-004")
     void selfTradePreventionActsWhenAnOrderEntersACallPhase() {
