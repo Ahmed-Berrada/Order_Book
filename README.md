@@ -3,7 +3,7 @@
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 ![Java 21](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.1-green)
-![License: MIT](https://img.shields.io/badge/License-MIT-blue)
+![License: all rights reserved](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey)
 
 A **limit order book (LOB) matching engine** written in Java 21: price-time priority matching,
 a REST API on Spring Boot, and [published benchmarks](docs/performance.md).
@@ -640,4 +640,4 @@ Order_Book/
 
 ## License
 
-[MIT](LICENSE) © 2026 Ahmed Berrada
+© 2026 Ahmed Berrada. All rights reserved. See [LICENSE](LICENSE).

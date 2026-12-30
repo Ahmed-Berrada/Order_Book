@@ -18,6 +18,6 @@ class OpenApiConfiguration {
                 .description("Order entry and market data for the limit order book matching engine. "
                         + "Prices are decimal strings on the instrument's tick grid; errors are RFC 9457 "
                         + "problem details with a machine-readable reason. See docs/interfaces/rest-api.md.")
-                .license(new License().name("MIT")));
+                .license(new License().name("All rights reserved")));
     }
 }
