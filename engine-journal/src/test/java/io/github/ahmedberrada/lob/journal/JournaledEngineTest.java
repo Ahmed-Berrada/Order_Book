@@ -11,6 +11,7 @@ import io.github.ahmedberrada.lob.core.Command;
 import io.github.ahmedberrada.lob.core.Event;
 import io.github.ahmedberrada.lob.core.Instrument;
 import io.github.ahmedberrada.lob.core.LimitOrder;
+import io.github.ahmedberrada.lob.core.MassCancel;
 import io.github.ahmedberrada.lob.core.MatchingEngine;
 import io.github.ahmedberrada.lob.core.MemberLimits;
 import io.github.ahmedberrada.lob.core.OrderAccepted;
@@ -672,5 +673,46 @@ class JournaledEngineTest {
 
         assertThatThrownBy(() -> open(NO_SNAPSHOTS)).isInstanceOf(JournalCorruptedException.class);
         assertThatThrownBy(() -> open(NO_SNAPSHOTS)).isInstanceOf(JournalCorruptedException.class);   // not "in use"
+    }
+
+    // ---- Records larger than one mebibyte -------------------------------------------------------------
+
+    private static final Instrument LARGE = new Instrument("LARGE", 1_000, 1_000);
+    private static final JournalOptions PROCESS_CRASH_ONLY = new JournalOptions(FsyncPolicy.OS, 0);
+
+    private static void rest(JournaledEngine engine, int orders) {
+        for (int i = 0; i < orders; i++) {
+            engine.process(new LimitOrder(Side.BUY, 100, 1));
+        }
+    }
+
+    @Test
+    @Rulebook({"RS-002", "RS-007"})
+    void aCommandWithMoreThanAMebibyteOfEventsIsRecovered() throws IOException {
+        int orders = 41_000;                                    // 26 bytes per OrderCancelled: over 1 MiB
+        try (JournaledEngine engine = JournaledEngine.open(directory, LARGE, PROCESS_CRASH_ONLY, clock)) {
+            rest(engine, orders);
+            assertThat(engine.process(new MassCancel(null)).events()).hasSize(orders + 1);
+        }
+
+        try (JournaledEngine engine = JournaledEngine.open(directory, LARGE, PROCESS_CRASH_ONLY, clock)) {
+            assertThat(engine.recovery()).isEqualTo(new RecoveryReport(0, orders + 1, orders + 1, 0, 0));
+            assertThat(engine.book().orderCount()).isZero();
+        }
+    }
+
+    @Test
+    @Rulebook("RS-005")
+    void aSnapshotOfMoreThanAMebibyteIsUsed() throws IOException {
+        int orders = 16_000;                                    // 68 bytes per resting order: over 1 MiB
+        try (JournaledEngine engine = JournaledEngine.open(directory, LARGE, PROCESS_CRASH_ONLY, clock)) {
+            rest(engine, orders);
+            engine.snapshot();
+        }
+
+        try (JournaledEngine engine = JournaledEngine.open(directory, LARGE, PROCESS_CRASH_ONLY, clock)) {
+            assertThat(engine.recovery()).isEqualTo(new RecoveryReport(orders, 0, orders, 0, 0));
+            assertThat(engine.book().orderCount()).isEqualTo(orders);
+        }
     }
 }
