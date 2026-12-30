@@ -307,4 +307,30 @@ class GroupCommitTest {
         return Thread.getAllStackTraces().keySet().stream()
                 .filter(t -> t.getName().equals("lob-" + INSTRUMENT.symbol())).findFirst().orElseThrow();
     }
+
+    /** A task may join the queue between the first poll and the drain: a group must still fit the unreported limit. */
+    @Test
+    @Rulebook("OE-005")
+    void aQueueSmallerThanAGroupNeverBlocksTheInstrument() throws Exception {
+        engine = JournaledEngine.open(directory, INSTRUMENT, new JournalOptions(FsyncPolicy.GROUP, 0), clock);
+        SymbolWorker small = new SymbolWorker(engine, 1, List.of());
+        int clients = 4;
+        int each = 2_000;
+        CountDownLatch acknowledged = new CountDownLatch(clients * each);
+        for (int c = 0; c < clients; c++) {
+            Thread.ofPlatform().daemon(true).start(() -> {
+                for (int sent = 0; sent < each; ) {
+                    CompletableFuture<EventBatch> result = small.submit(new LimitOrder(Side.BUY, 100, 1));
+                    if (!result.isCompletedExceptionally()) {               // else OVERLOADED: try again
+                        result.thenRun(acknowledged::countDown);
+                        sent++;
+                    }
+                }
+            });
+        }
+
+        assertThat(acknowledged.await(60, TimeUnit.SECONDS)).as("every accepted command is acknowledged").isTrue();
+        small.close();
+        engine = null;
+    }
 }
